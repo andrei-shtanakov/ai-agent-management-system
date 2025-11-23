@@ -27,7 +27,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
     aio-pika==9.3.1 \
     tenacity==8.2.3 \
     redis==5.0.1 \
-    asyncpg==0.29.0
+    asyncpg==0.29.0 \
+    python-multipart==0.0.6
 
 # Stage 2: Runtime - Minimal image for production
 FROM python:3.11-slim

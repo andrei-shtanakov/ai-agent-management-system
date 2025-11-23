@@ -1,21 +1,27 @@
 version: '3.8'
 
 # Container Runtime:
-# - This compose file works with both Docker and Podman
-# - For Docker: use 'docker-compose up'
+# - This compose file is optimized for Podman on Mac
 # - For Podman: use 'podman-compose up' or 'podman play kube'
+# - For Docker: use 'docker-compose up'
 #
 # Security Note:
 # - Internal services (postgres, redis, rabbitmq, qdrant, etc.) are NOT exposed publicly
 # - Only api-gateway (8000), web-ui (3000), and human-proxy (8004) have public ports
 # - For development, you can uncomment internal service ports if needed
 # - All passwords MUST be set via .env file (no defaults in docker-compose.yml)
+#
+# Podman-specific changes:
+# - Removed 'condition: service_healthy' from depends_on (not fully supported in Podman)
+# - Added restart policies for reliability
+# - Simplified dependency chains
 
 services:
   # PostgreSQL - persistent storage
   postgres:
     image: postgres:15-alpine
     container_name: agent-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_DB: agent_system
       POSTGRES_USER: agent_user
@@ -30,6 +36,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 30s
     networks:
       - agent-network
 
@@ -37,6 +44,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: agent-redis
+    restart: unless-stopped
     command: redis-server --appendonly yes
     volumes:
       - redis_data:/data
@@ -47,6 +55,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 20s
     networks:
       - agent-network
 
@@ -54,6 +63,7 @@ services:
   rabbitmq:
     image: rabbitmq:3.12-management-alpine
     container_name: agent-rabbitmq
+    restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
@@ -67,6 +77,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
+      start_period: 60s
     networks:
       - agent-network
 
@@ -74,6 +85,7 @@ services:
   qdrant:
     image: qdrant/qdrant:latest
     container_name: agent-qdrant
+    restart: unless-stopped
     volumes:
       - qdrant_data:/qdrant/storage
     # ports:
@@ -86,6 +98,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
+      start_period: 30s
     networks:
       - agent-network
 
@@ -95,6 +108,7 @@ services:
       context: .
       dockerfile: ./src/rag_service/Dockerfile.embedding
     container_name: agent-embedding
+    restart: unless-stopped
     environment:
       MODEL_NAME: ${EMBEDDING_MODEL:-BAAI/bge-large-en-v1.5}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -109,6 +123,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 60s
     networks:
       - agent-network
     deploy:
@@ -126,6 +141,7 @@ services:
       context: .
       dockerfile: ./src/rag_service/Dockerfile
     container_name: agent-rag
+    restart: unless-stopped
     environment:
       QDRANT_HOST: qdrant
       QDRANT_PORT: 6333
@@ -149,6 +165,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 90s
     networks:
       - agent-network
 
@@ -158,6 +175,7 @@ services:
       context: .
       dockerfile: ./src/orchestrator/Dockerfile
     container_name: agent-orchestrator
+    restart: unless-stopped
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
@@ -182,19 +200,16 @@ services:
     # ports:
     #   - "8003:8000"  # Removed for security - use internal network only
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-      rag-service:
-        condition: service_healthy
+      - postgres
+      - redis
+      - rabbitmq
+      - rag-service
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 120s
     networks:
       - agent-network
     deploy:
@@ -209,6 +224,7 @@ services:
       context: .
       dockerfile: ./src/api_gateway/Dockerfile
     container_name: agent-api-gateway
+    restart: unless-stopped
     environment:
       ORCHESTRATOR_URL: http://orchestrator:8000
       RAG_SERVICE_URL: http://rag-service:8000
@@ -225,15 +241,16 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      orchestrator:
-        condition: service_healthy
-      rag-service:
-        condition: service_healthy
+      - orchestrator
+      - rag-service
+      - postgres
+      - redis
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 150s
     networks:
       - agent-network
     deploy:
@@ -248,6 +265,7 @@ services:
       context: .
       dockerfile: ./src/human_proxy/Dockerfile
     container_name: agent-human-proxy
+    restart: unless-stopped
     environment:
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
@@ -264,15 +282,15 @@ services:
     ports:
       - "8004:8000"  # Exposed for WebSocket connections from browser
     depends_on:
-      rabbitmq:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      - rabbitmq
+      - redis
+      - postgres
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 90s
     networks:
       - agent-network
 
@@ -282,6 +300,7 @@ services:
       context: .
       dockerfile: ./src/web_ui/Dockerfile
     container_name: agent-web-ui
+    restart: unless-stopped
     environment:
       REACT_APP_API_URL: ${API_URL:-http://localhost:8000}
       REACT_APP_WS_URL: ${WS_URL:-ws://localhost:8004}
@@ -297,6 +316,7 @@ services:
   prometheus:
     image: prom/prometheus:latest
     container_name: agent-prometheus
+    restart: unless-stopped
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
@@ -319,6 +339,7 @@ services:
   grafana:
     image: grafana/grafana:latest
     container_name: agent-grafana
+    restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
       GF_USERS_ALLOW_SIGN_UP: false

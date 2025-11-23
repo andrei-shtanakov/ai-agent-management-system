@@ -1,0 +1,356 @@
+version: '3.8'
+
+# Container Runtime:
+# - This compose file works with both Docker and Podman
+# - For Docker: use 'docker-compose up'
+# - For Podman: use 'podman-compose up' or 'podman play kube'
+#
+# Security Note:
+# - Internal services (postgres, redis, rabbitmq, qdrant, etc.) are NOT exposed publicly
+# - Only api-gateway (8000), web-ui (3000), and human-proxy (8004) have public ports
+# - For development, you can uncomment internal service ports if needed
+# - All passwords MUST be set via .env file (no defaults in docker-compose.yml)
+
+services:
+  # PostgreSQL - persistent storage
+  postgres:
+    image: postgres:15-alpine
+    container_name: agent-postgres
+    environment:
+      POSTGRES_DB: agent_system
+      POSTGRES_USER: agent_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init.sql
+    # ports:
+    #   - "5432:5432"  # Removed for security - use internal network only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent_user -d agent_system"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - agent-network
+
+  # Redis - in-memory cache and state
+  redis:
+    image: redis:7-alpine
+    container_name: agent-redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    # ports:
+    #   - "6379:6379"  # Removed for security - use internal network only
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - agent-network
+
+  # RabbitMQ - message broker
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    container_name: agent-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    # ports:
+    #   - "5672:5672"   # AMQP - Removed for security - use internal network only
+    #   - "15672:15672" # Management UI - Removed for security - use internal network only
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - agent-network
+
+  # Qdrant - vector database
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: agent-qdrant
+    volumes:
+      - qdrant_data:/qdrant/storage
+    # ports:
+    #   - "6333:6333" # HTTP - Removed for security - use internal network only
+    #   - "6334:6334" # gRPC - Removed for security - use internal network only
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: 6334
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - agent-network
+
+  # Embedding Service
+  embedding-service:
+    build:
+      context: .
+      dockerfile: ./src/rag_service/Dockerfile.embedding
+    container_name: agent-embedding
+    environment:
+      MODEL_NAME: ${EMBEDDING_MODEL:-BAAI/bge-large-en-v1.5}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - embedding_models:/models
+    # ports:
+    #   - "8001:8000"  # Removed for security - use internal network only
+    depends_on:
+      - redis
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - agent-network
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+        reservations:
+          cpus: '1'
+          memory: 2G
+
+  # RAG Service
+  rag-service:
+    build:
+      context: .
+      dockerfile: ./src/rag_service/Dockerfile
+    container_name: agent-rag
+    environment:
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: 6333
+      EMBEDDING_SERVICE_URL: http://embedding-service:8000
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: agent_system
+      POSTGRES_USER: agent_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./documents:/documents
+    # ports:
+    #   - "8002:8000"  # Removed for security - use internal network only
+    depends_on:
+      - postgres
+      - qdrant
+      - embedding-service
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - agent-network
+
+  # Agent Orchestrator
+  orchestrator:
+    build:
+      context: .
+      dockerfile: ./src/orchestrator/Dockerfile
+    container_name: agent-orchestrator
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: agent_system
+      POSTGRES_USER: agent_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RAG_SERVICE_URL: http://rag-service:8000
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      MAX_CONCURRENT_AGENTS: ${MAX_CONCURRENT_AGENTS:-20}
+      AGENT_TIMEOUT: ${AGENT_TIMEOUT:-300}
+    volumes:
+      - ./agents:/app/agents:ro
+      - ./logs:/app/logs
+    # ports:
+    #   - "8003:8000"  # Removed for security - use internal network only
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      rag-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - agent-network
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+
+  # API Gateway
+  api-gateway:
+    build:
+      context: .
+      dockerfile: ./src/api_gateway/Dockerfile
+    container_name: agent-api-gateway
+    environment:
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      RAG_SERVICE_URL: http://rag-service:8000
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: agent_system
+      POSTGRES_USER: agent_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ENABLE_CORS: ${ENABLE_CORS:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    ports:
+      - "8000:8000"
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+      rag-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - agent-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+
+  # Human Proxy Service
+  human-proxy:
+    build:
+      context: .
+      dockerfile: ./src/human_proxy/Dockerfile
+    container_name: agent-human-proxy
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: agent_system
+      POSTGRES_USER: agent_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8004:8000"  # Exposed for WebSocket connections from browser
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - agent-network
+
+  # Web UI
+  web-ui:
+    build:
+      context: .
+      dockerfile: ./src/web_ui/Dockerfile
+    container_name: agent-web-ui
+    environment:
+      REACT_APP_API_URL: ${API_URL:-http://localhost:8000}
+      REACT_APP_WS_URL: ${WS_URL:-ws://localhost:8004}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api-gateway
+      - human-proxy
+    networks:
+      - agent-network
+
+  # Prometheus - metrics collection
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: agent-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    # ports:
+    #   - "9090:9090"  # Removed for security - uncomment for development/monitoring
+    networks:
+      - agent-network
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+
+  # Grafana - metrics visualization (optional for MVP)
+  grafana:
+    image: grafana/grafana:latest
+    container_name: agent-grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+    # ports:
+    #   - "3001:3000"  # Removed for security - uncomment for development/monitoring
+    depends_on:
+      - prometheus
+    networks:
+      - agent-network
+    profiles:
+      - monitoring
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  rabbitmq_data:
+    driver: local
+  qdrant_data:
+    driver: local
+  embedding_models:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+
+networks:
+  agent-network:
+    driver: bridge

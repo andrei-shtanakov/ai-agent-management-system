@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Human Proxy Client - WebSocket with Auto-Reconnect</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+        }
+        .status {
+            padding: 10px;
+            margin-bottom: 20px;
+            border-radius: 5px;
+        }
+        .connected {
+            background-color: #d4edda;
+            color: #155724;
+        }
+        .disconnected {
+            background-color: #f8d7da;
+            color: #721c24;
+        }
+        .reconnecting {
+            background-color: #fff3cd;
+            color: #856404;
+        }
+        #messages {
+            border: 1px solid #ccc;
+            height: 400px;
+            overflow-y: auto;
+            padding: 10px;
+            margin-bottom: 20px;
+        }
+        .message {
+            margin-bottom: 10px;
+            padding: 5px;
+            border-left: 3px solid #007bff;
+            background-color: #f8f9fa;
+        }
+        .approval-request {
+            border-left-color: #ffc107;
+            background-color: #fff3cd;
+        }
+        button {
+            padding: 10px 20px;
+            margin: 5px;
+            cursor: pointer;
+        }
+        .approve {
+            background-color: #28a745;
+            color: white;
+            border: none;
+        }
+        .reject {
+            background-color: #dc3545;
+            color: white;
+            border: none;
+        }
+    </style>
+</head>
+<body>
+    <h1>Human Proxy Client</h1>
+    
+    <div id="status" class="status disconnected">
+        Status: Disconnected
+    </div>
+    
+    <div>
+        <label>Client ID: <input type="text" id="clientId" value="operator-1" /></label>
+        <button onclick="connect()">Connect</button>
+        <button onclick="disconnect()">Disconnect</button>
+    </div>
+    
+    <h2>Messages</h2>
+    <div id="messages"></div>
+    
+    <script>
+        let ws = null;
+        let clientId = 'operator-1';
+        let reconnectAttempts = 0;
+        let maxReconnectAttempts = 10;
+        let reconnectDelay = 1000; // Start with 1 second
+        let reconnectTimer = null;
+        let intentionalDisconnect = false;
+        
+        function updateStatus(status, className) {
+            const statusDiv = document.getElementById('status');
+            statusDiv.textContent = `Status: ${status}`;
+            statusDiv.className = `status ${className}`;
+        }
+        
+        function addMessage(content, isApproval = false) {
+            const messagesDiv = document.getElementById('messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = isApproval ? 'message approval-request' : 'message';
+            messageDiv.innerHTML = content;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+        
+        function connect() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                addMessage('Already connected');
+                return;
+            }
+            
+            intentionalDisconnect = false;
+            clientId = document.getElementById('clientId').value;
+            
+            const wsUrl = `ws://localhost:8000/ws/${clientId}`;
+            addMessage(`Connecting to ${wsUrl}...`);
+            
+            ws = new WebSocket(wsUrl);
+            
+            ws.onopen = function() {
+                updateStatus('Connected', 'connected');
+                addMessage('✓ Connected to Human Proxy');
+                reconnectAttempts = 0;
+                reconnectDelay = 1000;
+                
+                // Send ping every 30 seconds to keep connection alive
+                if (ws.pingInterval) clearInterval(ws.pingInterval);
+                ws.pingInterval = setInterval(() => {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ type: 'ping' }));
+                    }
+                }, 30000);
+            };
+            
+            ws.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                handleMessage(data);
+            };
+            
+            ws.onerror = function(error) {
+                console.error('WebSocket error:', error);
+                addMessage('✗ WebSocket error occurred');
+            };
+            
+            ws.onclose = function(event) {
+                updateStatus('Disconnected', 'disconnected');
+                addMessage(`✗ Disconnected (code: ${event.code})`);
+                
+                if (ws.pingInterval) {
+                    clearInterval(ws.pingInterval);
+                }
+                
+                // Auto-reconnect if not intentional disconnect
+                if (!intentionalDisconnect) {
+                    attemptReconnect();
+                }
+            };
+        }
+        
+        function attemptReconnect() {
+            if (reconnectAttempts >= maxReconnectAttempts) {
+                addMessage(`✗ Max reconnection attempts (${maxReconnectAttempts}) reached. Please reconnect manually.`);
+                return;
+            }
+            
+            reconnectAttempts++;
+            
+            // Exponential backoff: delay = baseDelay * 2^(attempts-1)
+            const delay = Math.min(reconnectDelay * Math.pow(2, reconnectAttempts - 1), 30000);
+            
+            updateStatus(`Reconnecting in ${Math.round(delay/1000)}s (attempt ${reconnectAttempts}/${maxReconnectAttempts})`, 'reconnecting');
+            addMessage(`Attempting to reconnect in ${Math.round(delay/1000)} seconds...`);
+            
+            reconnectTimer = setTimeout(() => {
+                addMessage(`Reconnection attempt ${reconnectAttempts}...`);
+                connect();
+            }, delay);
+        }
+        
+        function disconnect() {
+            intentionalDisconnect = true;
+            
+            if (reconnectTimer) {
+                clearTimeout(reconnectTimer);
+                reconnectTimer = null;
+            }
+            
+            if (ws) {
+                ws.close();
+                ws = null;
+            }
+            
+            updateStatus('Disconnected', 'disconnected');
+            addMessage('Disconnected by user');
+        }
+        
+        function handleMessage(data) {
+            const type = data.type;
+            
+            if (type === 'approval_request') {
+                const approval = data.data;
+                const content = `
+                    <strong>Approval Request</strong><br>
+                    Request ID: ${approval.request_id}<br>
+                    Agent: ${approval.agent_name} (${approval.agent_id})<br>
+                    Action: ${approval.action}<br>
+                    Context: ${JSON.stringify(approval.context)}<br>
+                    Cost: $${approval.estimated_cost || 'N/A'}<br>
+                    Timeout: ${approval.timeout_seconds}s<br>
+                    <button class="approve" onclick="sendApproval('${approval.request_id}', true)">Approve</button>
+                    <button class="reject" onclick="sendApproval('${approval.request_id}', false)">Reject</button>
+                `;
+                addMessage(content, true);
+            }
+            else if (type === 'agent_message') {
+                const msg = data.data;
+                addMessage(`<strong>Agent ${msg.agent_name}:</strong> ${msg.content}`);
+            }
+            else if (type === 'approval_handled') {
+                const info = data.data;
+                addMessage(`ℹ Approval ${info.request_id} was handled by ${info.handled_by}: ${info.approved ? 'Approved' : 'Rejected'}`);
+            }
+            else if (type === 'approval_already_handled') {
+                const info = data.data;
+                addMessage(`ℹ ${info.message}`);
+            }
+            else if (type === 'approval_timeout') {
+                const info = data.data;
+                addMessage(`⏱ Approval ${info.request_id} timed out`);
+            }
+            else if (type === 'acknowledgment') {
+                addMessage(`✓ Acknowledgment: ${data.request_id} - ${data.status}`);
+            }
+            else if (type === 'pong') {
+                // Keepalive response
+                console.log('Received pong');
+            }
+            else {
+                addMessage(`Unknown message type: ${type}`);
+            }
+        }
+        
+        function sendApproval(requestId, approved) {
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                addMessage('✗ Not connected. Cannot send approval.');
+                return;
+            }
+            
+            const feedback = prompt(`Enter feedback (optional):`);
+            
+            ws.send(JSON.stringify({
+                type: 'approval_response',
+                request_id: requestId,
+                approved: approved,
+                feedback: feedback
+            }));
+            
+            addMessage(`Sent approval response: ${approved ? 'Approved' : 'Rejected'}`);
+        }
+        
+        // Auto-connect on page load
+        window.onload = function() {
+            connect();
+        };
+        
+        // Clean disconnect on page unload
+        window.onbeforeunload = function() {
+            intentionalDisconnect = true;
+            if (ws) {
+                ws.close();
+            }
+        };
+    </script>
+</body>
+</html>

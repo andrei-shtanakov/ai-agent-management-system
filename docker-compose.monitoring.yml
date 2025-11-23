@@ -1,0 +1,16 @@
+# Docker Compose Override for Monitoring
+# This file exposes Prometheus and Grafana ports for development/testing
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.monitoring.yml up
+
+version: '3.8'
+
+services:
+  prometheus:
+    ports:
+      - "9090:9090"  # Prometheus UI
+    profiles: []  # Remove profile restriction
+
+  grafana:
+    ports:
+      - "3001:3000"  # Grafana UI (mapped to 3001 to avoid conflict with web-ui)
+    profiles: []  # Remove profile restriction

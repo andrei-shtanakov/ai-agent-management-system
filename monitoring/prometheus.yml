@@ -1,0 +1,115 @@
+# Prometheus Configuration for AI Agent Management System
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'ai-agent-system'
+    environment: 'development'
+
+# Alertmanager configuration (optional)
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets:
+#           - alertmanager:9093
+
+# Load rules once and periodically evaluate them
+# rule_files:
+#   - "alerts/*.yml"
+
+# Scrape configurations
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          service: 'prometheus'
+
+  # Orchestrator service
+  - job_name: 'orchestrator'
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['orchestrator:8001']
+        labels:
+          service: 'orchestrator'
+          component: 'core'
+    metrics_path: '/metrics'
+
+  # API Gateway service
+  - job_name: 'api-gateway'
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['api-gateway:8000']
+        labels:
+          service: 'api-gateway'
+          component: 'gateway'
+    metrics_path: '/metrics'
+
+  # Human Proxy service
+  - job_name: 'human-proxy'
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['human-proxy:8004']
+        labels:
+          service: 'human-proxy'
+          component: 'interaction'
+    metrics_path: '/metrics'
+
+  # RAG Service
+  - job_name: 'rag-service'
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['rag-service:8002']
+        labels:
+          service: 'rag-service'
+          component: 'knowledge'
+    metrics_path: '/metrics'
+
+  # Embedding Service
+  - job_name: 'embedding-service'
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['embedding-service:8003']
+        labels:
+          service: 'embedding-service'
+          component: 'ml'
+    metrics_path: '/metrics'
+
+  # PostgreSQL Exporter (optional - requires postgres_exporter)
+  # - job_name: 'postgresql'
+  #   scrape_interval: 30s
+  #   static_configs:
+  #     - targets: ['postgres-exporter:9187']
+  #       labels:
+  #         service: 'postgresql'
+  #         component: 'database'
+
+  # Redis Exporter (optional - requires redis_exporter)
+  # - job_name: 'redis'
+  #   scrape_interval: 30s
+  #   static_configs:
+  #     - targets: ['redis-exporter:9121']
+  #       labels:
+  #         service: 'redis'
+  #         component: 'cache'
+
+  # RabbitMQ Exporter (optional - requires rabbitmq_exporter)
+  # - job_name: 'rabbitmq'
+  #   scrape_interval: 30s
+  #   static_configs:
+  #     - targets: ['rabbitmq-exporter:9419']
+  #       labels:
+  #         service: 'rabbitmq'
+  #         component: 'messaging'
+
+  # Qdrant metrics (if exposed)
+  # - job_name: 'qdrant'
+  #   scrape_interval: 30s
+  #   static_configs:
+  #     - targets: ['qdrant:6333']
+  #       labels:
+  #         service: 'qdrant'
+  #         component: 'vector-db'
+  #   metrics_path: '/metrics'

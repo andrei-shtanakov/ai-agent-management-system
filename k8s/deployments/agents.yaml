@@ -1,0 +1,280 @@
+# Research Agent Pool - автомасштабируемый pool агентов
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: research-agent-pool
+  namespace: agent-system
+  labels:
+    component: agent
+    agent-type: research
+spec:
+  replicas: 2  # Начальное количество
+  selector:
+    matchLabels:
+      agent-type: research
+  template:
+    metadata:
+      labels:
+        agent-type: research
+        component: agent
+        app: research-agent
+    spec:
+      containers:
+      - name: agent
+        image: agent-runtime:latest
+        imagePullPolicy: Never  # Для Minikube - используем локальный образ
+        env:
+        - name: AGENT_TEMPLATE
+          value: "research_agent"
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-api-keys
+              key: anthropic-key
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-api-keys
+              key: openai-key
+              optional: true
+        - name: REDIS_HOST
+          value: "redis"
+        - name: POSTGRES_HOST
+          value: "postgres"
+        - name: POSTGRES_USER
+          value: "agent_user"
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-passwords
+              key: postgres-password
+        - name: POSTGRES_DB
+          value: "agent_system"
+        ports:
+        - containerPort: 8080
+          name: http
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            cpu: 2000m
+            memory: 4Gi
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+---
+# Code Agent Pool
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: code-agent-pool
+  namespace: agent-system
+  labels:
+    component: agent
+    agent-type: code
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      agent-type: code
+  template:
+    metadata:
+      labels:
+        agent-type: code
+        component: agent
+        app: code-agent
+    spec:
+      containers:
+      - name: agent
+        image: agent-runtime:latest
+        imagePullPolicy: Never
+        env:
+        - name: AGENT_TEMPLATE
+          value: "code_agent"
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-api-keys
+              key: anthropic-key
+        - name: REDIS_HOST
+          value: "redis"
+        - name: POSTGRES_HOST
+          value: "postgres"
+        - name: POSTGRES_USER
+          value: "agent_user"
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-passwords
+              key: postgres-password
+        - name: POSTGRES_DB
+          value: "agent_system"
+        ports:
+        - containerPort: 8080
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            cpu: 2000m
+            memory: 4Gi
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+---
+# RAG Agent Pool
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rag-agent-pool
+  namespace: agent-system
+  labels:
+    component: agent
+    agent-type: rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      agent-type: rag
+  template:
+    metadata:
+      labels:
+        agent-type: rag
+        component: agent
+        app: rag-agent
+    spec:
+      containers:
+      - name: agent
+        image: agent-runtime:latest
+        imagePullPolicy: Never
+        env:
+        - name: AGENT_TEMPLATE
+          value: "rag_agent"
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-api-keys
+              key: anthropic-key
+        - name: REDIS_HOST
+          value: "redis"
+        - name: QDRANT_HOST
+          value: "qdrant"
+        - name: POSTGRES_HOST
+          value: "postgres"
+        - name: POSTGRES_USER
+          value: "agent_user"
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-passwords
+              key: postgres-password
+        - name: POSTGRES_DB
+          value: "agent_system"
+        ports:
+        - containerPort: 8080
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            cpu: 2000m
+            memory: 4Gi
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+---
+# Evaluator Agent Pool
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evaluator-agent-pool
+  namespace: agent-system
+  labels:
+    component: agent
+    agent-type: evaluator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      agent-type: evaluator
+  template:
+    metadata:
+      labels:
+        agent-type: evaluator
+        component: agent
+        app: evaluator-agent
+    spec:
+      containers:
+      - name: agent
+        image: agent-runtime:latest
+        imagePullPolicy: Never
+        env:
+        - name: AGENT_TEMPLATE
+          value: "evaluator_agent"
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-api-keys
+              key: anthropic-key
+        - name: REDIS_HOST
+          value: "redis"
+        - name: POSTGRES_HOST
+          value: "postgres"
+        - name: POSTGRES_USER
+          value: "agent_user"
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-passwords
+              key: postgres-password
+        - name: POSTGRES_DB
+          value: "agent_system"
+        ports:
+        - containerPort: 8080
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 2Gi
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10

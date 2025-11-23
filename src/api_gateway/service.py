@@ -402,10 +402,18 @@ async def get_agent(agent_id: str):
 async def create_task(request: TaskRequest):
     """Create and execute a task"""
     try:
+        # Transform API Gateway format to Orchestrator format
+        orchestrator_request = {
+            "task_id": request.task_id,
+            "template_name": request.agent_template,  # agent_template -> template_name
+            "input_data": request.input,  # input -> input_data
+            "priority": request.priority
+        }
+        
         async with httpx.AsyncClient(timeout=300.0) as client:
             response = await client.post(
                 f"{ORCHESTRATOR_URL}/tasks",
-                json=request.model_dump()
+                json=orchestrator_request
             )
             return response.json()
     except Exception as e:

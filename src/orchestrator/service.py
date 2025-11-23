@@ -793,7 +793,26 @@ class AgentOrchestrator:
 
 
 # FastAPI app for HTTP endpoints
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Response, HTTPException
+from pydantic import BaseModel
+
+# Request/Response models
+class TaskRequest(BaseModel):
+    task_id: str
+    template_name: str
+    input_data: dict
+    priority: int = 0
+
+class ConcurrentTaskRequest(BaseModel):
+    task_id: str
+    template_names: List[str]
+    input_data: dict
+    evaluation_strategy: str = "best_of"
+    timeout: int = 300
+
+class AgentCreateRequest(BaseModel):
+    template_name: str
+    force_create: bool = False
 
 app = FastAPI(title="Agent Orchestrator", version="1.0.0")
 
@@ -815,6 +834,341 @@ async def health_check():
 async def metrics():
     """Prometheus metrics endpoint"""
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+# ============================================
+# Agent Management Endpoints
+# ============================================
+
+@app.get("/agents")
+async def list_agents():
+    """
+    List all active agents.
+    
+    Returns:
+        List of active agent instances with their status
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized", "agents": []}
+    
+    agents = orchestrator.list_active_agents()
+    return {
+        "agents": [
+            {
+                "id": agent.id,
+                "name": agent.name,
+                "template_name": agent.template_name,
+                "status": agent.status.value,
+                "created_at": agent.created_at.isoformat(),
+                "last_active_at": agent.last_active_at.isoformat() if agent.last_active_at else None,
+                "current_task_id": agent.current_task_id
+            }
+            for agent in agents
+        ],
+        "total": len(agents)
+    }
+
+
+@app.get("/agents/{agent_id}")
+async def get_agent(agent_id: str):
+    """
+    Get agent details by ID.
+    
+    Args:
+        agent_id: Agent ID
+        
+    Returns:
+        Agent details
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized"}
+    
+    agent = orchestrator.get_agent_status(agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    
+    return {
+        "id": agent.id,
+        "name": agent.name,
+        "template_name": agent.template_name,
+        "status": agent.status.value,
+        "created_at": agent.created_at.isoformat(),
+        "last_active_at": agent.last_active_at.isoformat() if agent.last_active_at else None,
+        "current_task_id": agent.current_task_id,
+        "config": agent.config
+    }
+
+
+@app.post("/agents")
+async def create_agent(request: AgentCreateRequest):
+    """
+    Create a new agent from template.
+    
+    Args:
+        request: Agent creation request
+        
+    Returns:
+        Created agent details
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized"}
+    
+    try:
+        agent = await orchestrator.get_or_create_agent(request.template_name, force_create=request.force_create)
+        return {
+            "id": agent.id,
+            "name": agent.name,
+            "template_name": agent.template_name,
+            "status": agent.status.value,
+            "created_at": agent.created_at.isoformat(),
+            "message": "Agent created successfully" if request.force_create else "Agent retrieved or created"
+        }
+    except Exception as e:
+        logger.error(f"Error creating agent: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/agents/{agent_id}/stop")
+async def stop_agent(agent_id: str):
+    """
+    Stop an agent.
+    
+    Args:
+        agent_id: Agent ID
+        
+    Returns:
+        Success message
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized"}
+    
+    try:
+        await orchestrator.stop_agent(agent_id)
+        return {"message": f"Agent {agent_id} stopped successfully"}
+    except Exception as e:
+        logger.error(f"Error stopping agent: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/agents/{agent_id}/pause")
+async def pause_agent(agent_id: str):
+    """
+    Pause an agent.
+    
+    Args:
+        agent_id: Agent ID
+        
+    Returns:
+        Success message
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized"}
+    
+    try:
+        await orchestrator.pause_agent(agent_id)
+        return {"message": f"Agent {agent_id} paused successfully"}
+    except Exception as e:
+        logger.error(f"Error pausing agent: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/agents/{agent_id}/resume")
+async def resume_agent(agent_id: str):
+    """
+    Resume a paused agent.
+    
+    Args:
+        agent_id: Agent ID
+        
+    Returns:
+        Success message
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized"}
+    
+    try:
+        await orchestrator.resume_agent(agent_id)
+        return {"message": f"Agent {agent_id} resumed successfully"}
+    except Exception as e:
+        logger.error(f"Error resuming agent: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================
+# Task Management Endpoints
+# ============================================
+
+@app.post("/tasks")
+async def create_task(request: TaskRequest):
+    """
+    Create and execute a task.
+    
+    Args:
+        request: Task creation request
+        
+    Returns:
+        Task result
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized"}
+    
+    try:
+        result = await orchestrator.execute_task(
+            task_id=request.task_id,
+            template_name=request.template_name,
+            input_data=request.input_data,
+            priority=request.priority
+        )
+        return {
+            "task_id": request.task_id,
+            "status": "completed",
+            "result": result
+        }
+    except Exception as e:
+        logger.error(f"Error executing task: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "task_id": request.task_id,
+                "status": "failed",
+                "error": str(e)
+            }
+        )
+
+
+@app.post("/tasks/concurrent")
+async def create_concurrent_task(request: ConcurrentTaskRequest):
+    """
+    Execute task with multiple agents concurrently.
+    
+    Args:
+        request: Concurrent task creation request
+        
+    Returns:
+        Combined result
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized"}
+    
+    try:
+        result = await orchestrator.execute_concurrent(
+            task_id=request.task_id,
+            template_names=request.template_names,
+            input_data=request.input_data,
+            evaluation_strategy=request.evaluation_strategy,
+            timeout=request.timeout
+        )
+        return {
+            "task_id": request.task_id,
+            "status": "completed",
+            "result": result
+        }
+    except Exception as e:
+        logger.error(f"Error executing concurrent task: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "task_id": request.task_id,
+                "status": "failed",
+                "error": str(e)
+            }
+        )
+
+
+@app.get("/tasks/{task_id}")
+async def get_task_status(task_id: str):
+    """
+    Get task status.
+    
+    Args:
+        task_id: Task ID
+        
+    Returns:
+        Task status and details
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized"}
+    
+    task = orchestrator.get_task_status(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    return {
+        "task_id": task_id,
+        "status": task.get("status"),
+        "agent_id": task.get("agent_id"),
+        "started_at": task.get("started_at").isoformat() if task.get("started_at") else None,
+        "completed_at": task.get("completed_at").isoformat() if task.get("completed_at") else None,
+        "error": task.get("error")
+    }
+
+
+# ============================================
+# Template Management Endpoints
+# ============================================
+
+@app.get("/templates")
+async def list_templates():
+    """
+    List all available agent templates.
+    
+    Returns:
+        List of agent templates
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized", "templates": []}
+    
+    templates = orchestrator.agent_factory.template_loader.list_templates()
+    return {
+        "templates": [
+            {
+                "name": t.name,
+                "description": t.description,
+                "system": t.system,
+                "model": t.model,
+                "provider": t.provider,
+                "tools": t.tools,
+                "enabled": t.enabled,
+                "tags": t.tags
+            }
+            for t in templates
+        ],
+        "total": len(templates)
+    }
+
+
+@app.get("/templates/{template_name}")
+async def get_template(template_name: str):
+    """
+    Get template details by name.
+    
+    Args:
+        template_name: Template name
+        
+    Returns:
+        Template details
+    """
+    if orchestrator is None:
+        return {"error": "Orchestrator not initialized"}
+    
+    template = orchestrator.agent_factory.template_loader.get_template(template_name)
+    if template is None:
+        raise HTTPException(status_code=404, detail="Template not found")
+    
+    return {
+        "name": template.name,
+        "description": template.description,
+        "system": template.system,
+        "system_prompt": template.system_prompt,
+        "model": template.model,
+        "provider": template.provider,
+        "tools": template.tools,
+        "max_iterations": template.max_iterations,
+        "temperature": template.temperature,
+        "max_tokens": template.max_tokens,
+        "enabled": template.enabled,
+        "tags": template.tags
+    }
 
 
 @app.on_event("startup")

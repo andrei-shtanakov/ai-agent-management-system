@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: agent-system
+  name: ai-agents
   labels:
-    name: agent-system
+    name: ai-agents
     purpose: ai-agent-management

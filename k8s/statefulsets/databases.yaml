@@ -2,7 +2,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: redis
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: database
     app: redis
@@ -19,7 +19,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: redis
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: database
     app: redis
@@ -82,7 +82,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: rabbitmq
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: message-broker
     app: rabbitmq
@@ -102,7 +102,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: rabbitmq
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: message-broker
     app: rabbitmq
@@ -171,7 +171,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: qdrant
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: vector-db
     app: qdrant
@@ -191,7 +191,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: qdrant
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: vector-db
     app: qdrant

@@ -2,7 +2,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: postgres
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: database
     app: postgres
@@ -19,7 +19,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: postgres
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: database
     app: postgres

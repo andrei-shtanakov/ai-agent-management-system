@@ -457,19 +457,22 @@
             <div class="chat-area">
                 <div class="messages" id="messages">
                     <div class="empty-state">
-                        <div class="empty-state-icon">💬</div>
-                        <div>Select an agent to start conversation</div>
+                        <div class="empty-state-icon">🤖</div>
+                        <div>Select an agent and send a task to get started</div>
+                        <div style="margin-top: 10px; font-size: 14px; opacity: 0.7;">
+                            Example: "Analyze the current system status"
+                        </div>
                     </div>
                 </div>
 
                 <div class="input-area">
                     <textarea 
                         id="messageInput" 
-                        placeholder="Type your message..." 
+                        placeholder="Select an agent and type your task..." 
                         rows="3"
                     ></textarea>
                     <button class="btn btn-send" id="sendBtn" disabled>
-                        Send
+                        Send Task
                     </button>
                 </div>
             </div>
@@ -674,24 +677,116 @@
             }
 
             sendMessage(content, metadata) {
-                if (!this.connected) {
-                    this.toast.error('Cannot send message: Not connected to server', 'Connection Error');
+                if (!this.currentAgent) {
+                    this.toast.error('Please select an agent first', 'No Agent Selected');
                     return;
                 }
 
-                try {
-                    const message = {
-                        type: 'message',
-                        content: content,
-                        metadata: metadata || null
-                    };
+                // Create a task for the selected agent
+                const self = this;
+                const taskId = 'task-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);
+                
+                const taskData = {
+                    task_id: taskId,
+                    agent_template: this.currentAgent.template_name,
+                    input: {
+                        prompt: content,
+                        user_message: content,
+                        context: metadata || {}
+                    },
+                    priority: 5
+                };
 
-                    this.ws.send(JSON.stringify(message));
-                    this.addHumanMessage(content);
-                } catch (error) {
-                    console.error('Failed to send message:', error);
-                    this.toast.error('Failed to send message: ' + error.message, 'Send Error');
-                }
+                this.addHumanMessage(content);
+                this.toast.info('Sending task to ' + this.currentAgent.name + '...', 'Task Submitted');
+
+                fetch('http://localhost:8000/api/tasks', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(taskData)
+                })
+                .then(function(response) {
+                    if (!response.ok) {
+                        return response.json().then(function(err) {
+                            throw new Error(err.error || err.detail || 'Failed to create task');
+                        });
+                    }
+                    return response.json();
+                })
+                .then(function(result) {
+                    console.log('Task created:', result);
+                    self.toast.success('Task sent to agent', 'Task Created');
+                    
+                    // Add a system message
+                    self.addAgentMessage({
+                        agent_name: 'System',
+                        content: 'Task submitted to ' + self.currentAgent.name + '. Task ID: ' + taskId,
+                        timestamp: new Date().toISOString()
+                    });
+                    
+                    // Poll for task result
+                    self.pollTaskResult(taskId);
+                })
+                .catch(function(error) {
+                    console.error('Failed to send task:', error);
+                    self.toast.error('Failed to send task: ' + error.message, 'Task Error');
+                });
+            }
+
+            pollTaskResult(taskId) {
+                const self = this;
+                let attempts = 0;
+                const maxAttempts = 60; // 60 seconds max
+                
+                const pollInterval = setInterval(function() {
+                    attempts++;
+                    
+                    if (attempts > maxAttempts) {
+                        clearInterval(pollInterval);
+                        self.toast.warning('Task is taking longer than expected', 'Still Processing');
+                        return;
+                    }
+                    
+                    fetch('http://localhost:8000/api/tasks/' + taskId)
+                        .then(function(response) {
+                            if (response.ok) {
+                                return response.json();
+                            }
+                            throw new Error('Task not found');
+                        })
+                        .then(function(task) {
+                            if (task.status === 'completed') {
+                                clearInterval(pollInterval);
+                                
+                                const output = task.output || task.result || {};
+                                const content = output.response || output.result || JSON.stringify(output);
+                                
+                                self.addAgentMessage({
+                                    agent_name: self.currentAgent.name,
+                                    content: content,
+                                    timestamp: new Date().toISOString()
+                                });
+                                
+                                self.toast.success('Task completed', 'Success');
+                            } else if (task.status === 'failed') {
+                                clearInterval(pollInterval);
+                                
+                                self.addAgentMessage({
+                                    agent_name: 'System',
+                                    content: 'Task failed: ' + (task.error || 'Unknown error'),
+                                    timestamp: new Date().toISOString()
+                                });
+                                
+                                self.toast.error('Task failed', 'Error');
+                            }
+                        })
+                        .catch(function(error) {
+                            // Task not found yet, continue polling
+                            console.log('Polling task ' + taskId + '... (attempt ' + attempts + ')');
+                        });
+                }, 1000);
             }
 
             sendApproval(requestId, approved, feedback) {
@@ -921,9 +1016,11 @@
 
                 sendBtn.onclick = function() {
                     const content = messageInput.value.trim();
-                    if (content) {
+                    if (content && self.currentAgent) {
                         self.sendMessage(content);
                         messageInput.value = '';
+                    } else if (!self.currentAgent) {
+                        self.toast.warning('Please select an agent first', 'No Agent Selected');
                     }
                 };
 
@@ -934,8 +1031,9 @@
                     }
                 });
 
+                // Enable send button when agent is selected
                 setInterval(function() {
-                    sendBtn.disabled = !self.connected;
+                    sendBtn.disabled = !self.currentAgent;
                 }, 1000);
             }
 

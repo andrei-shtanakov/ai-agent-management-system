@@ -1,487 +1,338 @@
-# 🚀 Развертывание на Minikube
+# Minikube Deployment Guide
 
-## Предварительные требования
+## Overview
 
-### Установка Minikube
+This guide describes how to deploy the AI Agent Management System on Minikube for production-ready Kubernetes deployment.
 
-```bash
-# macOS
-brew install minikube
+## Prerequisites
 
-# Или скачать binary
-curl -LO https://storage.googleapis.com/minikube/releases/latest/minikube-darwin-arm64
-sudo install minikube-darwin-arm64 /usr/local/bin/minikube
+- Minikube installed (`brew install minikube` on macOS)
+- kubectl installed
+- Docker or Podman
+- At least 8GB RAM and 4 CPU cores available for Minikube
+
+## Architecture
+
+The system is deployed as microservices in Kubernetes:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                      Kubernetes Cluster                      │
+│                                                              │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
+│  │ API Gateway  │  │ Orchestrator │  │ Human Proxy  │     │
+│  │  (NodePort)  │  │  (ClusterIP) │  │  (NodePort)  │     │
+│  └──────────────┘  └──────────────┘  └──────────────┘     │
+│                                                              │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
+│  │ RAG Service  │  │  Embedding   │  │   Web UI     │     │
+│  │  (ClusterIP) │  │  (ClusterIP) │  │  (NodePort)  │     │
+│  └──────────────┘  └──────────────┘  └──────────────┘     │
+│                                                              │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
+│  │  PostgreSQL  │  │    Redis     │  │  RabbitMQ    │     │
+│  │(StatefulSet) │  │(StatefulSet) │  │(StatefulSet) │     │
+│  └──────────────┘  └──────────────┘  └──────────────┘     │
+│                                                              │
+│  ┌──────────────┐  ┌──────────────┐                        │
+│  │    Qdrant    │  │  Prometheus  │                        │
+│  │(StatefulSet) │  │ (Deployment) │                        │
+│  └──────────────┘  └──────────────┘                        │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-### Установка kubectl
+## Quick Start
+
+### 1. Prepare Environment
+
+Create `.env` file with your API keys:
 
 ```bash
-# macOS
-brew install kubectl
-
-# Проверка
-kubectl version --client
+cp .env.example .env
+# Edit .env and add your API keys
 ```
 
-### Установка Helm (опционально, для KEDA)
+### 2. Build Docker Images
 
 ```bash
-brew install helm
+# Build all images for Minikube
+./scripts/build-images.sh --minikube
 ```
 
-## Быстрый старт на Minikube
-
-### 1. Запуск Minikube
+### 3. Deploy to Minikube
 
 ```bash
-# Запустить Minikube с достаточными ресурсами
-minikube start \
-  --cpus=4 \
-  --memory=8192 \
-  --disk-size=40g \
-  --driver=docker
-
-# Проверка статуса
-minikube status
-
-# Включить необходимые addons
-minikube addons enable ingress
-minikube addons enable metrics-server
-minikube addons enable storage-provisioner
+# Deploy everything
+./deploy-minikube.sh
 ```
 
-### 2. Создать Secrets с API ключами
+This script will:
+- Start Minikube if not running
+- Enable required addons (ingress, metrics-server)
+- Build all Docker images
+- Create namespace and secrets
+- Deploy databases (PostgreSQL, Redis, RabbitMQ, Qdrant)
+- Deploy application services
+- Configure ingress
+
+### 4. Verify Deployment
 
 ```bash
-# Перейти в директорию проекта
-cd /Users/Andrei_Shtanakov/ai-agent-management-system
+# Run smoke tests
+./scripts/test-minikube.sh
 
-# Создать namespace
-kubectl apply -f k8s/namespace.yaml
+# Check pod status
+kubectl get pods -n ai-agents
 
-# Создать секреты с вашими API ключами
-kubectl create secret generic llm-api-keys \
-  --from-literal=anthropic-key='your-anthropic-api-key-here' \
-  --from-literal=openai-key='your-openai-api-key-here' \
-  -n agent-system
-
-# Создать секреты для баз данных
-kubectl create secret generic db-passwords \
-  --from-literal=postgres-password='your-postgres-password' \
-  --from-literal=rabbitmq-password='your-rabbitmq-password' \
-  -n agent-system
+# Check services
+kubectl get svc -n ai-agents
 ```
 
-### 3. Применить конфигурацию
+## Accessing Services
+
+### API Gateway
 
 ```bash
-# Применить все манифесты в правильном порядке
+# Get URL
+minikube service api-gateway -n ai-agents --url
 
-# 1. ConfigMaps
-kubectl apply -f k8s/configmaps/
-
-# 2. StatefulSets (базы данных)
-kubectl apply -f k8s/statefulsets/
-
-# Подождать пока базы данных запустятся
-kubectl wait --for=condition=ready pod -l component=database -n agent-system --timeout=300s
-
-# 3. Deployments (сервисы)
-kubectl apply -f k8s/deployments/
-
-# 4. Services
-kubectl apply -f k8s/services/
-
-# 5. HPA (автоскейлинг)
-kubectl apply -f k8s/hpa/
-
-# 6. Ingress
-kubectl apply -f k8s/ingress.yaml
+# Or use port-forward
+kubectl port-forward svc/api-gateway 8000:8000 -n ai-agents
 ```
 
-### 4. Проверка развертывания
+Then access: http://localhost:8000/docs
+
+### Web UI
 
 ```bash
-# Проверить все pod'ы
-kubectl get pods -n agent-system
+# Get URL
+minikube service web-ui -n ai-agents --url
 
-# Проверить сервисы
-kubectl get svc -n agent-system
-
-# Проверить ingress
-kubectl get ingress -n agent-system
-
-# Логи конкретного сервиса
-kubectl logs -f deployment/orchestrator -n agent-system
+# Or use port-forward
+kubectl port-forward svc/web-ui 3000:3000 -n ai-agents
 ```
 
-### 5. Доступ к приложению
+Then access: http://localhost:3000
+
+### Human Proxy (WebSocket)
 
 ```bash
-# Получить IP Minikube
-minikube ip
+# Get URL
+minikube service human-proxy -n ai-agents --url
 
-# Или открыть service через Minikube
-minikube service web-ui -n agent-system
-
-# Для API Gateway
-minikube service api-gateway -n agent-system
-
-# Или через port-forward
-kubectl port-forward svc/web-ui 3000:3000 -n agent-system
-kubectl port-forward svc/api-gateway 8000:8000 -n agent-system
+# Or use port-forward
+kubectl port-forward svc/human-proxy 8004:8000 -n ai-agents
 ```
 
-### 6. Доступ к UI
+## Configuration
 
-После развертывания откройте:
+### Secrets
 
-- **Web UI**: http://<minikube-ip>:30000 или http://localhost:3000 (если port-forward)
-- **API Gateway**: http://<minikube-ip>:30001 или http://localhost:8000
-- **API Docs**: http://<minikube-ip>:30001/docs
-
-## Установка KEDA (опционально)
+Secrets are stored in `orchestrator-secrets`:
 
 ```bash
-# Установить KEDA через Helm
-helm repo add kedacore https://kedacore.github.io/charts
-helm repo update
-
-helm install keda kedacore/keda \
-  --namespace keda \
-  --create-namespace
-
-# Проверка установки
-kubectl get pods -n keda
-
-# Применить KEDA ScaledObjects
-kubectl apply -f k8s/keda/
+kubectl get secret orchestrator-secrets -n ai-agents -o yaml
 ```
 
-## Управление агентами
-
-### Масштабирование агентов вручную
+To update secrets:
 
 ```bash
-# Увеличить количество research агентов
-kubectl scale deployment research-agent-pool \
-  --replicas=5 \
-  -n agent-system
-
-# Проверить количество
-kubectl get deployment research-agent-pool -n agent-system
+kubectl delete secret orchestrator-secrets -n ai-agents
+kubectl create secret generic orchestrator-secrets \
+  --from-literal=ANTHROPIC_API_KEY="your-key" \
+  --from-literal=OPENAI_API_KEY="your-key" \
+  --from-literal=POSTGRES_PASSWORD="your-password" \
+  --from-literal=RABBITMQ_PASSWORD="your-password" \
+  --from-literal=REDIS_PASSWORD="" \
+  -n ai-agents
 ```
 
-### Просмотр логов
+### ConfigMaps
+
+Agent templates are stored in ConfigMap:
 
 ```bash
-# Логи orchestrator
-kubectl logs -f deployment/orchestrator -n agent-system
-
-# Логи конкретного research агента
-kubectl logs -f deployment/research-agent-pool -n agent-system
-
-# Логи всех агентов определенного типа
-kubectl logs -l agent-type=research -n agent-system --tail=50
+kubectl get configmap agent-templates -n ai-agents -o yaml
 ```
 
-### Просмотр метрик
+To update templates:
 
 ```bash
-# Метрики pod'ов
-kubectl top pods -n agent-system
-
-# Метрики узлов
-kubectl top nodes
-
-# Описание HPA
-kubectl describe hpa -n agent-system
+kubectl create configmap agent-templates \
+  --from-file=templates.yaml=agents/templates.yaml \
+  -n ai-agents \
+  --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-## Мониторинг
+## Scaling
 
-### Prometheus
+### Manual Scaling
 
 ```bash
-# Port-forward для доступа к Prometheus
-kubectl port-forward svc/prometheus 9090:9090 -n agent-system
+# Scale API Gateway
+kubectl scale deployment api-gateway --replicas=3 -n ai-agents
 
-# Открыть в браузере
-open http://localhost:9090
+# Scale Orchestrator
+kubectl scale deployment orchestrator --replicas=2 -n ai-agents
 ```
 
-### Grafana
+### Auto-scaling (HPA)
+
+Horizontal Pod Autoscaler is configured for agent pools:
 
 ```bash
-# Port-forward для Grafana
-kubectl port-forward svc/grafana 3001:3000 -n agent-system
-
-# Открыть в браузере (admin/admin)
-open http://localhost:3001
+kubectl get hpa -n ai-agents
 ```
 
-### RabbitMQ Management
+## Monitoring
+
+### Prometheus Metrics
 
 ```bash
-# Port-forward для RabbitMQ UI
-kubectl port-forward svc/rabbitmq 15672:15672 -n agent-system
-
-# Открыть в браузере (guest/guest)
-open http://localhost:15672
+# Port-forward Prometheus
+kubectl port-forward svc/prometheus 9090:9090 -n ai-agents
 ```
 
-## Отладка
+Access: http://localhost:9090
 
-### Проверка состояния pod'ов
+### Pod Logs
 
 ```bash
-# Все pod'ы
-kubectl get pods -n agent-system -o wide
+# View orchestrator logs
+kubectl logs -f deployment/orchestrator -n ai-agents
 
-# Pod'ы с проблемами
-kubectl get pods -n agent-system --field-selector=status.phase!=Running
+# View API gateway logs
+kubectl logs -f deployment/api-gateway -n ai-agents
 
-# Детали конкретного pod'а
-kubectl describe pod <pod-name> -n agent-system
-
-# События
-kubectl get events -n agent-system --sort-by='.lastTimestamp'
+# View all logs
+kubectl logs -f -l component=core -n ai-agents
 ```
 
-### Вход в контейнер
+### Pod Status
 
 ```bash
-# Выполнить команду в pod'е
-kubectl exec -it deployment/orchestrator -n agent-system -- /bin/bash
+# Watch pod status
+kubectl get pods -n ai-agents -w
 
-# Проверить переменные окружения
-kubectl exec deployment/orchestrator -n agent-system -- env
+# Describe pod
+kubectl describe pod <pod-name> -n ai-agents
 
-# Проверить connectivity к PostgreSQL
-kubectl exec deployment/orchestrator -n agent-system -- \
-  nc -zv postgres 5432
-```
-
-### Проверка сети
-
-```bash
-# DNS resolution
-kubectl run -it --rm debug \
-  --image=busybox \
-  --restart=Never \
-  -n agent-system \
-  -- nslookup postgres
-
-# Connectivity между сервисами
-kubectl run -it --rm debug \
-  --image=curlimages/curl \
-  --restart=Never \
-  -n agent-system \
-  -- curl http://api-gateway:8000/health
-```
-
-## Обновление конфигурации
-
-### Обновление ConfigMap
-
-```bash
-# Отредактировать ConfigMap
-kubectl edit configmap orchestrator-config -n agent-system
-
-# Или применить из файла
-kubectl apply -f k8s/configmaps/orchestrator-config.yaml
-
-# Перезапустить deployment для применения изменений
-kubectl rollout restart deployment/orchestrator -n agent-system
-```
-
-### Обновление Secrets
-
-```bash
-# Обновить API ключ
-kubectl create secret generic llm-api-keys \
-  --from-literal=anthropic-key='new-key' \
-  --dry-run=client -o yaml | \
-  kubectl apply -f -
-
-# Перезапустить pods
-kubectl rollout restart deployment/orchestrator -n agent-system
-```
-
-### Обновление образов
-
-```bash
-# Пересобрать образ локально в Minikube
-eval $(minikube docker-env)
-docker build -t orchestrator:latest -f src/orchestrator/Dockerfile .
-
-# Обновить deployment
-kubectl set image deployment/orchestrator \
-  orchestrator=orchestrator:latest \
-  -n agent-system
-
-# Или с pull policy
-kubectl patch deployment orchestrator \
-  -n agent-system \
-  -p '{"spec":{"template":{"spec":{"containers":[{"name":"orchestrator","imagePullPolicy":"Never"}]}}}}'
-```
-
-## Загрузка документов в RAG
-
-```bash
-# Создать PV с документами
-kubectl apply -f k8s/volumes/documents-pv.yaml
-
-# Копировать документы в pod
-kubectl cp ./documents/my-doc.pdf \
-  agent-system/rag-service-0:/documents/
-
-# Или монтировать локальную директорию
-minikube mount ./documents:/data/documents &
-```
-
-## Очистка
-
-### Удалить все ресурсы
-
-```bash
-# Удалить весь namespace (все ресурсы внутри)
-kubectl delete namespace agent-system
-
-# Или удалить по файлам
-kubectl delete -f k8s/
-```
-
-### Остановить Minikube
-
-```bash
-# Остановить
-minikube stop
-
-# Удалить кластер
-minikube delete
-
-# Удалить все профили
-minikube delete --all
-```
-
-## Production deployment (не Minikube)
-
-Для production используйте:
-
-```bash
-# Вместо Minikube
-# GKE (Google)
-gcloud container clusters create agent-cluster
-
-# EKS (AWS)
-eksctl create cluster --name agent-cluster
-
-# AKS (Azure)
-az aks create --name agent-cluster
-```
-
-## Полезные команды
-
-```bash
-# Dashboard Minikube
-minikube dashboard
-
-# Tunnel для LoadBalancer services
-minikube tunnel
-
-# SSH в Minikube node
-minikube ssh
-
-# Список addons
-minikube addons list
-
-# Очистка Docker images
-minikube image rm <image-name>
-
-# Список всех ресурсов
-kubectl get all -n agent-system
+# Get events
+kubectl get events -n ai-agents --sort-by='.lastTimestamp'
 ```
 
 ## Troubleshooting
 
-### Pod не запускается
+### Pods Not Starting
 
 ```bash
-# Проверить причину
-kubectl describe pod <pod-name> -n agent-system
+# Check pod status
+kubectl get pods -n ai-agents
 
-# Проверить логи init контейнера
-kubectl logs <pod-name> -c init-container -n agent-system
+# Check pod logs
+kubectl logs <pod-name> -n ai-agents
 
-# Проверить events
-kubectl get events -n agent-system
+# Describe pod for events
+kubectl describe pod <pod-name> -n ai-agents
 ```
 
-### ImagePullBackOff
+### Image Pull Errors
+
+Make sure images are built in Minikube's Docker daemon:
 
 ```bash
-# Использовать локальные образы в Minikube
 eval $(minikube docker-env)
-docker build -t myimage:latest .
-
-# В deployment изменить imagePullPolicy
-imagePullPolicy: Never
+./scripts/build-images.sh
 ```
 
-### Недостаточно ресурсов
+### Service Not Accessible
 
 ```bash
-# Увеличить ресурсы Minikube
+# Check service
+kubectl get svc -n ai-agents
+
+# Check endpoints
+kubectl get endpoints -n ai-agents
+
+# Use port-forward as fallback
+kubectl port-forward svc/<service-name> <local-port>:<service-port> -n ai-agents
+```
+
+### Database Connection Issues
+
+```bash
+# Check database pods
+kubectl get pods -l component=database -n ai-agents
+
+# Check database logs
+kubectl logs -l app=postgres -n ai-agents
+kubectl logs -l app=redis -n ai-agents
+kubectl logs -l app=rabbitmq -n ai-agents
+```
+
+## Cleanup
+
+### Delete Deployment
+
+```bash
+# Delete all resources
+kubectl delete namespace ai-agents
+
+# Or delete specific resources
+kubectl delete -f k8s/deployments/
+kubectl delete -f k8s/statefulsets/
+```
+
+### Stop Minikube
+
+```bash
+minikube stop
+```
+
+### Delete Minikube Cluster
+
+```bash
 minikube delete
-minikube start --cpus=6 --memory=12288
-
-# Или уменьшить requests в deployments
-kubectl edit deployment <name> -n agent-system
 ```
 
-### База данных не готова
+## Production Considerations
 
-```bash
-# Проверить StatefulSet
-kubectl get statefulset -n agent-system
+### Resource Limits
 
-# Проверить PVC
-kubectl get pvc -n agent-system
+Current resource limits are set for development. For production:
 
-# Логи PostgreSQL
-kubectl logs statefulset/postgres -n agent-system
-```
+1. Increase memory for Embedding Service (4Gi → 8Gi)
+2. Increase CPU for Orchestrator (1000m → 2000m)
+3. Add resource requests for all services
 
-## Мониторинг ресурсов
+### Persistence
 
-```bash
-# Использование ресурсов
-kubectl top pods -n agent-system
-kubectl top nodes
+StatefulSets use default storage class. For production:
 
-# Детали по pod'у
-kubectl describe pod <pod-name> -n agent-system | grep -A 5 Resources
+1. Use persistent volume claims with appropriate storage class
+2. Configure backup strategy for PostgreSQL
+3. Use Redis persistence (RDB or AOF)
 
-# HPA статус
-kubectl get hpa -n agent-system -w
-```
+### Security
 
-## Резервное копирование
+1. Use proper TLS certificates for Ingress
+2. Enable network policies
+3. Use Pod Security Policies
+4. Rotate secrets regularly
+5. Enable RBAC with minimal permissions
 
-```bash
-# Backup PostgreSQL
-kubectl exec statefulset/postgres -n agent-system -- \
-  pg_dump -U agent_user agent_system > backup.sql
+### High Availability
 
-# Restore
-kubectl exec -i statefulset/postgres -n agent-system -- \
-  psql -U agent_user agent_system < backup.sql
+1. Run multiple replicas of stateless services
+2. Use PostgreSQL replication
+3. Use Redis Sentinel or Cluster
+4. Configure pod disruption budgets
+5. Use anti-affinity rules for pod placement
 
-# Backup всей конфигурации
-kubectl get all -n agent-system -o yaml > backup-config.yaml
-```
+## Next Steps
 
----
-
-**Готово! Система запущена на Minikube! 🎉**
+1. Configure monitoring and alerting
+2. Set up CI/CD pipeline
+3. Implement backup and restore procedures
+4. Configure autoscaling policies
+5. Set up logging aggregation (ELK/Loki)

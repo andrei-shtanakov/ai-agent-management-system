@@ -14,6 +14,27 @@ Self-hosted система управления AI агентами с инте�
 - 🔄 **Конкурентное выполнение** - параллельный запуск агентов для улучшения качества результатов
 - 📊 **Мониторинг и метрики** - отслеживание производительности и costs
 
+## Deployment Options
+
+### 🐳 Local Development (Podman/Docker Compose)
+```bash
+podman-compose up -d
+# or
+docker-compose up -d
+```
+
+### ☸️ Kubernetes (Kind - Recommended)
+```bash
+./deploy-kind.sh
+```
+
+### ☸️ Kubernetes (Minikube)
+```bash
+./deploy-minikube.sh
+```
+
+See [KIND_DEPLOYMENT.md](KIND_DEPLOYMENT.md) or [MINIKUBE_DEPLOYMENT.md](MINIKUBE_DEPLOYMENT.md) for details.
+
 ## Архитектура
 
 ```

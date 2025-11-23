@@ -48,26 +48,45 @@ else
     echo -e "${YELLOW}⚠️  agent_runtime/Dockerfile не найден, пропускаем...${NC}"
 fi
 
-# Orchestrator (если будет)
-# docker build -t orchestrator:latest -f src/orchestrator/Dockerfile .
+# Orchestrator
+if [ -f "src/orchestrator/Dockerfile" ]; then
+    echo "Building orchestrator..."
+    docker build -t ai-agent-management-system_orchestrator:latest -f src/orchestrator/Dockerfile .
+else
+    echo -e "${YELLOW}⚠️  Orchestrator Dockerfile не найден, пропускаем...${NC}"
+fi
 
 # API Gateway
 if [ -f "src/api_gateway/Dockerfile" ]; then
     echo "Building api-gateway..."
-    docker build -t api-gateway:latest -f src/api_gateway/Dockerfile .
+    docker build -t ai-agent-management-system_api-gateway:latest -f src/api_gateway/Dockerfile .
 fi
 
 # Human Proxy
 if [ -f "src/human_proxy/Dockerfile" ]; then
     echo "Building human-proxy..."
-    docker build -t human-proxy:latest -f src/human_proxy/Dockerfile .
+    docker build -t ai-agent-management-system_human-proxy:latest -f src/human_proxy/Dockerfile .
+fi
+
+# RAG Service
+if [ -f "src/rag_service/Dockerfile" ]; then
+    echo "Building rag-service..."
+    docker build -t ai-agent-management-system_rag-service:latest -f src/rag_service/Dockerfile .
+fi
+
+# Embedding Service
+if [ -f "src/rag_service/Dockerfile.embedding" ]; then
+    echo "Building embedding-service..."
+    docker build -t ai-agent-management-system_embedding-service:latest -f src/rag_service/Dockerfile.embedding .
 fi
 
 # Web UI
 if [ -f "src/web_ui/Dockerfile" ]; then
     echo "Building web-ui..."
-    docker build -t web-ui:latest -f src/web_ui/Dockerfile .
+    docker build -t ai-agent-management-system_web-ui:latest -f src/web_ui/Dockerfile .
 fi
+
+echo -e "${GREEN}✅ Все образы собраны${NC}"
 
 # Создание namespace
 echo -e "${YELLOW}Создание namespace...${NC}"
@@ -76,37 +95,45 @@ kubectl apply -f k8s/namespace.yaml
 # Проверка секретов
 echo -e "${YELLOW}Проверка секретов...${NC}"
 
-if ! kubectl get secret llm-api-keys -n agent-system &> /dev/null; then
-    echo -e "${RED}❌ Secret llm-api-keys не найден!${NC}"
-    echo "Создайте секрет с вашими API ключами:"
-    echo ""
-    echo "kubectl create secret generic llm-api-keys \\"
-    echo "  --from-literal=anthropic-key='your-key-here' \\"
-    echo "  --from-literal=openai-key='your-key-here' \\"
-    echo "  -n agent-system"
-    echo ""
-    read -p "Хотите создать сейчас? (y/n) " -n 1 -r
-    echo
-    if [[ $REPLY =~ ^[Yy]$ ]]; then
+# Check for orchestrator-secrets in ai-agents namespace
+if ! kubectl get secret orchestrator-secrets -n ai-agents &> /dev/null; then
+    echo -e "${YELLOW}Создание secret orchestrator-secrets...${NC}"
+    
+    # Read from .env if exists
+    if [ -f ".env" ]; then
+        source .env
+        kubectl create secret generic orchestrator-secrets \
+          --from-literal=ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}" \
+          --from-literal=OPENAI_API_KEY="${OPENAI_API_KEY:-}" \
+          --from-literal=POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-postgres123}" \
+          --from-literal=RABBITMQ_PASSWORD="${RABBITMQ_PASSWORD:-rabbit123}" \
+          --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD:-}" \
+          -n ai-agents
+    else
+        echo -e "${RED}❌ .env файл не найден!${NC}"
+        echo "Создайте .env файл с необходимыми переменными или введите их вручную:"
         read -p "Anthropic API Key: " anthropic_key
         read -p "OpenAI API Key (optional): " openai_key
+        read -p "Postgres Password: " postgres_pass
+        read -p "RabbitMQ Password: " rabbitmq_pass
         
-        kubectl create secret generic llm-api-keys \
-          --from-literal=anthropic-key="$anthropic_key" \
-          --from-literal=openai-key="$openai_key" \
-          -n agent-system
-    else
-        echo -e "${RED}Прервано. Создайте секрет и запустите скрипт снова.${NC}"
-        exit 1
+        kubectl create secret generic orchestrator-secrets \
+          --from-literal=ANTHROPIC_API_KEY="$anthropic_key" \
+          --from-literal=OPENAI_API_KEY="$openai_key" \
+          --from-literal=POSTGRES_PASSWORD="$postgres_pass" \
+          --from-literal=RABBITMQ_PASSWORD="$rabbitmq_pass" \
+          --from-literal=REDIS_PASSWORD="" \
+          -n ai-agents
     fi
 fi
 
-if ! kubectl get secret db-passwords -n agent-system &> /dev/null; then
-    echo -e "${YELLOW}Создание secret db-passwords...${NC}"
-    kubectl create secret generic db-passwords \
-      --from-literal=postgres-password='postgres123' \
-      --from-literal=rabbitmq-password='rabbit123' \
-      -n agent-system
+# Create agent templates ConfigMap
+echo -e "${YELLOW}Создание ConfigMap для agent templates...${NC}"
+if [ -f "agents/templates.yaml" ]; then
+    kubectl create configmap agent-templates \
+      --from-file=templates.yaml=agents/templates.yaml \
+      -n ai-agents \
+      --dry-run=client -o yaml | kubectl apply -f -
 fi
 
 # Применение ConfigMaps

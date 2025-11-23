@@ -3,7 +3,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: research-agent-pool
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: agent
     agent-type: research
@@ -78,7 +78,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: code-agent-pool
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: agent
     agent-type: code
@@ -146,7 +146,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: rag-agent-pool
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: agent
     agent-type: rag
@@ -216,7 +216,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: evaluator-agent-pool
-  namespace: agent-system
+  namespace: ai-agents
   labels:
     component: agent
     agent-type: evaluator

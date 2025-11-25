@@ -818,6 +818,8 @@ app = FastAPI(title="Agent Orchestrator", version="1.0.0")
 
 # Global orchestrator instance (will be initialized on startup)
 orchestrator: Optional[AgentOrchestrator] = None
+# Global workflow instance
+parallel_research_workflow = None
 
 
 @app.get("/health")
@@ -1171,16 +1173,75 @@ async def get_template(template_name: str):
     }
 
 
+# ============================================
+# Workflow Endpoints
+# ============================================
+
+@app.post("/workflows/parallel-research")
+async def execute_parallel_research(
+    query: str,
+    num_research_agents: int = 3,
+    num_evaluator_agents: int = 3
+):
+    """
+    Execute parallel research workflow
+
+    This workflow demonstrates multi-agent collaboration:
+    1. Multiple research agents search for information in parallel
+    2. Results are saved to RAG
+    3. Multiple evaluator agents analyze in parallel
+    4. Best conclusion is selected
+
+    Args:
+        query: Research query/question
+        num_research_agents: Number of research agents (1-5, default: 3)
+        num_evaluator_agents: Number of evaluator agents (1-5, default: 3)
+
+    Returns:
+        Workflow execution results with metrics
+    """
+    if parallel_research_workflow is None:
+        raise HTTPException(status_code=503, detail="Workflow not initialized")
+
+    # Validate parameters
+    if not query or len(query.strip()) == 0:
+        raise HTTPException(status_code=400, detail="Query cannot be empty")
+
+    if not (1 <= num_research_agents <= 5):
+        raise HTTPException(status_code=400, detail="num_research_agents must be between 1 and 5")
+
+    if not (1 <= num_evaluator_agents <= 5):
+        raise HTTPException(status_code=400, detail="num_evaluator_agents must be between 1 and 5")
+
+    try:
+        logger.info(f"Executing parallel research workflow: query='{query}', "
+                   f"research_agents={num_research_agents}, evaluator_agents={num_evaluator_agents}")
+
+        result = await parallel_research_workflow.execute(
+            research_query=query,
+            num_research_agents=num_research_agents,
+            num_evaluator_agents=num_evaluator_agents
+        )
+
+        logger.info(f"Workflow completed successfully in {result['metrics']['total_duration_seconds']:.2f}s")
+        return result
+
+    except Exception as e:
+        logger.error(f"Workflow execution failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Workflow execution failed: {str(e)}")
+
+
 @app.on_event("startup")
 async def startup_event():
     """Initialize orchestrator on startup"""
-    global orchestrator
-    
+    global orchestrator, parallel_research_workflow
+
     # Import dependencies
     from agent_factory.factory import AgentFactory
     from agent_factory.template_loader import TemplateLoader
-    from common.message_broker import MessageBroker
+    from common import MessageBroker  # Uses smart selection (Redis or RabbitMQ)
     from common.state_manager import StateManager
+    from src.orchestrator.workflows.parallel_research_workflow import ParallelResearchWorkflow
     
     # Initialize components
     template_loader = TemplateLoader()
@@ -1188,12 +1249,26 @@ async def startup_event():
     logger.info(f"Loaded {len(templates_result.templates)} templates with {len(templates_result.errors)} errors")
     agent_factory = AgentFactory(template_loader=template_loader)
     
-    message_broker = MessageBroker(
-        host=os.getenv("RABBITMQ_HOST", "rabbitmq"),
-        port=int(os.getenv("RABBITMQ_PORT", "5672")),
-        user=os.getenv("RABBITMQ_USER", "guest"),
-        password=os.getenv("RABBITMQ_PASSWORD", "guest")
-    )
+    # Initialize message broker (Redis or RabbitMQ based on MESSAGE_BROKER_TYPE)
+    broker_type = os.getenv("MESSAGE_BROKER_TYPE", "auto")
+    if broker_type == "redis" or (broker_type == "auto" and not os.getenv("RABBITMQ_HOST")):
+        # Use Redis Streams
+        message_broker = MessageBroker(
+            host=os.getenv("REDIS_HOST", "redis"),
+            port=int(os.getenv("REDIS_PORT", "6379")),
+            password=os.getenv("REDIS_PASSWORD", ""),
+            db=0
+        )
+        logger.info("Using Redis Streams for message broker")
+    else:
+        # Use RabbitMQ
+        message_broker = MessageBroker(
+            host=os.getenv("RABBITMQ_HOST", "rabbitmq"),
+            port=int(os.getenv("RABBITMQ_PORT", "5672")),
+            user=os.getenv("RABBITMQ_USER", "guest"),
+            password=os.getenv("RABBITMQ_PASSWORD", "guest")
+        )
+        logger.info("Using RabbitMQ for message broker")
     
     state_manager = StateManager(
         redis_host=os.getenv("REDIS_HOST", "redis"),
@@ -1215,7 +1290,12 @@ async def startup_event():
     
     # Initialize orchestrator
     await orchestrator.initialize()
-    
+
+    # Initialize parallel research workflow
+    namespace = os.getenv("NAMESPACE", "ai-agents")
+    parallel_research_workflow = ParallelResearchWorkflow(namespace=namespace)
+    logger.info(f"Parallel research workflow initialized for namespace: {namespace}")
+
     logger.info("Orchestrator service started")
 
 

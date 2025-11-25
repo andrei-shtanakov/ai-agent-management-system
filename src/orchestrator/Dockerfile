@@ -54,6 +54,7 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 
 # Create directory structure
 RUN mkdir -p /app/src/orchestrator \
+    /app/src/orchestrator/workflows \
     /app/src/agent_factory \
     /app/src/common \
     /app/agents \
@@ -61,6 +62,10 @@ RUN mkdir -p /app/src/orchestrator \
 
 # Copy orchestrator service
 COPY src/orchestrator/service.py /app/src/orchestrator/
+
+# Copy workflows
+COPY src/orchestrator/workflows/__init__.py /app/src/orchestrator/workflows/
+COPY src/orchestrator/workflows/parallel_research_workflow.py /app/src/orchestrator/workflows/
 
 # Copy agent factory modules
 COPY src/agent_factory/__init__.py /app/src/agent_factory/
@@ -71,6 +76,7 @@ COPY src/agent_factory/template_loader.py /app/src/agent_factory/
 COPY src/common/__init__.py /app/src/common/
 COPY src/common/logging_config.py /app/src/common/
 COPY src/common/message_broker.py /app/src/common/
+COPY src/common/redis_message_broker.py /app/src/common/
 COPY src/common/state_manager.py /app/src/common/
 
 # Copy agent templates

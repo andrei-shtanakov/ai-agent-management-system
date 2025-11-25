@@ -339,7 +339,7 @@ temperature: 0.8-0.9
 
 Проверяйте логи:
 ```bash
-docker-compose logs orchestrator | grep "template"
+kubectl logs -f deployment/orchestrator -n ai-agents | grep "template"
 ```
 
 ## Создание специализированных агентов
@@ -489,7 +489,7 @@ docker-compose logs orchestrator | grep "template"
 
 3. Проверьте логи orchestrator:
    ```bash
-   podman-compose logs orchestrator | grep -i "template"
+   kubectl logs -f deployment/orchestrator -n ai-agents | grep -i "template"
    # или
    kubectl logs -n ai-agents deployment/orchestrator | grep -i "template"
    ```
@@ -516,12 +516,12 @@ docker-compose logs orchestrator | grep "template"
 
 2. Проверьте логи Template Loader:
    ```bash
-   podman-compose logs orchestrator | grep -i "reload"
+   kubectl logs -f deployment/orchestrator -n ai-agents | grep -i "reload"
    ```
 
 3. Перезапустите orchestrator:
    ```bash
-   podman-compose restart orchestrator
+   kubectl rollout restart deployment/orchestrator -n ai-agents
    # или
    kubectl rollout restart deployment/orchestrator -n ai-agents
    ```

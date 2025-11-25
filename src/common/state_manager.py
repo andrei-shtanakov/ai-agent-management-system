@@ -677,14 +677,22 @@ class StateManager:
             if self.redis_client:
                 await self.redis_client.close()
                 logger.info("Redis connection closed")
-            
+
             # Close PostgreSQL pool
             if self.postgres_pool:
                 await self.postgres_pool.close()
                 logger.info("PostgreSQL connection pool closed")
-                
+
         except Exception as e:
             logger.error(f"Error closing State Manager connections: {e}")
+
+    async def disconnect(self) -> None:
+        """
+        Disconnect from Redis and PostgreSQL.
+
+        Alias for close() for backward compatibility with tests.
+        """
+        await self.close()
 
     async def __aenter__(self):
         """Async context manager entry."""

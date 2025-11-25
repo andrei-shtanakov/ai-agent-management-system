@@ -74,6 +74,11 @@ spec:
             configMapKeyRef:
               name: orchestrator-config
               key: LOG_FORMAT
+        - name: MESSAGE_BROKER_TYPE
+          valueFrom:
+            configMapKeyRef:
+              name: orchestrator-config
+              key: MESSAGE_BROKER_TYPE
         - name: MAX_CONCURRENT_AGENTS
           valueFrom:
             configMapKeyRef:
@@ -119,26 +124,6 @@ spec:
             secretKeyRef:
               name: orchestrator-secrets
               key: REDIS_PASSWORD
-        - name: RABBITMQ_HOST
-          valueFrom:
-            configMapKeyRef:
-              name: orchestrator-config
-              key: RABBITMQ_HOST
-        - name: RABBITMQ_PORT
-          valueFrom:
-            configMapKeyRef:
-              name: orchestrator-config
-              key: RABBITMQ_PORT
-        - name: RABBITMQ_USER
-          valueFrom:
-            configMapKeyRef:
-              name: orchestrator-config
-              key: RABBITMQ_USER
-        - name: RABBITMQ_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: orchestrator-secrets
-              key: RABBITMQ_PASSWORD
         - name: ANTHROPIC_API_KEY
           valueFrom:
             secretKeyRef:
@@ -170,18 +155,18 @@ spec:
           httpGet:
             path: /health
             port: 8000
-          initialDelaySeconds: 30
-          periodSeconds: 10
+          initialDelaySeconds: 90
+          periodSeconds: 15
           timeoutSeconds: 5
-          failureThreshold: 3
+          failureThreshold: 5
         readinessProbe:
           httpGet:
             path: /health
             port: 8000
-          initialDelaySeconds: 10
-          periodSeconds: 5
-          timeoutSeconds: 3
-          failureThreshold: 3
+          initialDelaySeconds: 60
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 5
         volumeMounts:
         - name: templates
           mountPath: /app/agents

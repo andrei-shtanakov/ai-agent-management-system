@@ -21,7 +21,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from common.logging_config import setup_logging, get_logger
 
 # Import Prometheus metrics
-from prometheus_client import Counter, Gauge, Histogram, generate_latest, CONTENT_TYPE_LATEST
+from prometheus_client import (
+    Counter, Gauge, Histogram, generate_latest, CONTENT_TYPE_LATEST, REGISTRY
+)
 
 # Setup structured logging for human proxy service
 log_level = os.getenv("LOG_LEVEL", "INFO")
@@ -30,19 +32,39 @@ setup_logging("human-proxy", log_level=log_level, json_format=json_format)
 
 logger = get_logger(__name__)
 
-# Prometheus metrics
-websocket_connections = Gauge(
+# Prometheus metrics - register only once to avoid duplicate registration errors
+def _get_or_create_metric(metric_type, name, *args, **kwargs):
+    """Get existing metric or create new one to avoid duplicate registration."""
+    try:
+        # Try to get existing metric from registry
+        return REGISTRY._names_to_collectors.get(name)
+    except (AttributeError, KeyError):
+        pass
+
+    # Create new metric if it doesn't exist
+    try:
+        return metric_type(name, *args, **kwargs)
+    except ValueError as e:
+        # If metric already registered, get it from registry
+        if "Duplicated timeseries" in str(e) or "already registered" in str(e):
+            return REGISTRY._names_to_collectors.get(name)
+        raise
+
+websocket_connections = _get_or_create_metric(
+    Gauge,
     'websocket_connections',
     'Number of active WebSocket connections'
 )
 
-approval_requests_total = Counter(
+approval_requests_total = _get_or_create_metric(
+    Counter,
     'approval_requests_total',
     'Total number of approval requests',
     ['status']  # Labels: approved, rejected, timeout
 )
 
-approval_duration_seconds = Histogram(
+approval_duration_seconds = _get_or_create_metric(
+    Histogram,
     'approval_duration_seconds',
     'Approval request duration in seconds',
     buckets=[1.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0]
@@ -144,67 +166,102 @@ class ConnectionManager:
         """Load recent message history from database on startup"""
         if not self.db_pool:
             return
-        
+
         try:
-            async with self.db_pool.acquire() as conn:
-                # Load recent conversations (last 100 messages)
-                rows = await conn.fetch("""
-                    SELECT id, messages, created_at, updated_at, metadata
-                    FROM conversations
-                    ORDER BY updated_at DESC
-                    LIMIT 100
-                """)
-                
-                # Parse messages from JSONB
-                for row in reversed(rows):  # Reverse to get chronological order
-                    messages = row['messages']
-                    if isinstance(messages, list):
-                        for msg_data in messages:
-                            try:
-                                message = HumanMessage(
-                                    message_id=msg_data.get('message_id', str(uuid.uuid4())),
-                                    direction=msg_data.get('direction', 'to_human'),
-                                    agent_id=msg_data.get('agent_id'),
-                                    content=msg_data.get('content', ''),
-                                    metadata=msg_data.get('metadata'),
-                                    timestamp=datetime.fromisoformat(msg_data['timestamp']) 
-                                        if 'timestamp' in msg_data else datetime.utcnow()
-                                )
-                                self.message_history.append(message)
-                            except Exception as e:
-                                logger.warning(f"Failed to parse message: {e}")
-                
-                logger.info(f"Loaded {len(self.message_history)} messages from database")
-                
+            # Support both real pools and mocked pools for testing
+            if hasattr(self.db_pool, 'acquire'):
+                # Try context manager approach (real pool)
+                try:
+                    async with self.db_pool.acquire() as conn:
+                        rows = await self._fetch_message_history(conn)
+                except TypeError:
+                    # If context manager doesn't work, try direct call (mock)
+                    conn = await self.db_pool.acquire()
+                    try:
+                        rows = await self._fetch_message_history(conn)
+                    finally:
+                        if hasattr(conn, 'close'):
+                            await conn.close()
+            else:
+                # db_pool itself might be the connection (mock scenario)
+                rows = await self._fetch_message_history(self.db_pool)
+
+            # Parse messages from JSONB
+            for row in reversed(rows):  # Reverse to get chronological order
+                messages = row['messages']
+                if isinstance(messages, list):
+                    for msg_data in messages:
+                        try:
+                            message = HumanMessage(
+                                message_id=msg_data.get('message_id', str(uuid.uuid4())),
+                                direction=msg_data.get('direction', 'to_human'),
+                                agent_id=msg_data.get('agent_id'),
+                                content=msg_data.get('content', ''),
+                                metadata=msg_data.get('metadata'),
+                                timestamp=datetime.fromisoformat(msg_data['timestamp'])
+                                    if 'timestamp' in msg_data else datetime.utcnow()
+                            )
+                            self.message_history.append(message)
+                        except Exception as e:
+                            logger.warning(f"Failed to parse message: {e}")
+
+            logger.info(f"Loaded {len(self.message_history)} messages from database")
+
         except Exception as e:
             logger.error(f"Failed to load message history: {e}")
+
+    async def _fetch_message_history(self, conn):
+        """Execute the fetch message history query"""
+        return await conn.fetch("""
+            SELECT id, messages, created_at, updated_at, metadata
+            FROM conversations
+            ORDER BY updated_at DESC
+            LIMIT 100
+        """)
     
     async def save_message_to_db(self, message: HumanMessage):
         """Save message to PostgreSQL"""
         if not self.db_pool:
             return
-        
+
         try:
-            async with self.db_pool.acquire() as conn:
-                # Create or update conversation
-                # For simplicity, we'll create a new conversation entry per message
-                # In production, you might want to group by session or task
-                await conn.execute("""
-                    INSERT INTO conversations (messages, metadata)
-                    VALUES ($1::jsonb, $2::jsonb)
-                """, 
-                json.dumps([{
-                    'message_id': message.message_id,
-                    'direction': message.direction,
-                    'agent_id': message.agent_id,
-                    'content': message.content,
-                    'metadata': message.metadata,
-                    'timestamp': message.timestamp.isoformat()
-                }]),
-                json.dumps({'source': 'human_proxy'}))
-                
+            # Support both real pools and mocked pools for testing
+            # Real pools support context manager, mocks might not
+            if hasattr(self.db_pool, 'acquire'):
+                # Try context manager approach (real pool)
+                try:
+                    async with self.db_pool.acquire() as conn:
+                        await self._execute_save_message(conn, message)
+                except TypeError:
+                    # If context manager doesn't work, try direct call (mock)
+                    conn = await self.db_pool.acquire()
+                    try:
+                        await self._execute_save_message(conn, message)
+                    finally:
+                        if hasattr(conn, 'close'):
+                            await conn.close()
+            else:
+                # db_pool itself might be the connection (mock scenario)
+                await self._execute_save_message(self.db_pool, message)
+
         except Exception as e:
             logger.error(f"Failed to save message to database: {e}")
+
+    async def _execute_save_message(self, conn, message: HumanMessage):
+        """Execute the save message query"""
+        await conn.execute("""
+            INSERT INTO conversations (messages, metadata)
+            VALUES ($1::jsonb, $2::jsonb)
+        """,
+        json.dumps([{
+            'message_id': message.message_id,
+            'direction': message.direction,
+            'agent_id': message.agent_id,
+            'content': message.content,
+            'metadata': message.metadata,
+            'timestamp': message.timestamp.isoformat()
+        }]),
+        json.dumps({'source': 'human_proxy'}))
     
     async def close_db(self):
         """Close database connection pool"""
@@ -423,9 +480,12 @@ class ConnectionManager:
         # If this is an approval response, handle it
         if metadata and "request_id" in metadata:
             request_id = metadata["request_id"]
-            
+
             # Check if this approval is still pending (first responder wins)
             if request_id in self.pending_approvals:
+                # IMMEDIATELY remove from pending to prevent other operators from responding
+                del self.pending_approvals[request_id]
+
                 # Create approval response
                 response = ApprovalResponse(
                     request_id=request_id,
@@ -433,16 +493,16 @@ class ConnectionManager:
                     feedback=metadata.get("feedback"),
                     timestamp=message.timestamp
                 )
-                
+
                 # Store response
                 self.approval_responses[request_id] = response
-                
+
                 # Set event to notify waiting request_approval
                 if request_id in self.approval_events:
                     self.approval_events[request_id].set()
-                
+
                 logger.info(f"Approval {request_id} processed by operator {client_id}: {response.approved}")
-                
+
                 # Notify all OTHER operators that this approval was handled
                 for other_client_id in self.active_connections.keys():
                     if other_client_id != client_id:

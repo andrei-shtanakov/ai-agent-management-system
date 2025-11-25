@@ -216,30 +216,33 @@ spec:
         - containerPort: 6334
           name: grpc
         env:
+        # Оптимизация для минимального потребления памяти
         - name: QDRANT__SERVICE__GRPC_PORT
           value: "6334"
+        - name: QDRANT__SERVICE__MAX_REQUEST_SIZE_MB
+          value: "32"
         volumeMounts:
         - name: qdrant-storage
           mountPath: /qdrant/storage
         resources:
           requests:
-            cpu: 500m
-            memory: 1Gi
+            cpu: 100m
+            memory: 200Mi  # Минимум для работы
           limits:
-            cpu: 2000m
-            memory: 4Gi
+            cpu: 500m
+            memory: 400Mi  # Максимум
         livenessProbe:
           httpGet:
-            path: /health
+            path: /
             port: 6333
           initialDelaySeconds: 30
-          periodSeconds: 30
+          periodSeconds: 10
         readinessProbe:
           httpGet:
-            path: /health
+            path: /
             port: 6333
           initialDelaySeconds: 10
-          periodSeconds: 10
+          periodSeconds: 5
   volumeClaimTemplates:
   - metadata:
       name: qdrant-storage
@@ -247,4 +250,4 @@ spec:
       accessModes: ["ReadWriteOnce"]
       resources:
         requests:
-          storage: 20Gi
+          storage: 2Gi

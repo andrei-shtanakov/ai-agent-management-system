@@ -425,7 +425,7 @@ http_request_duration_seconds
 ### Development (Current)
 
 ```bash
-docker-compose up
+kubectl (Kubernetes) up
 ```
 
 ### Production (Future)

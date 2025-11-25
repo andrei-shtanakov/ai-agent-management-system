@@ -1,8 +1,8 @@
-# AI Agent Management System (MVP)
+# AI Agent Management System
 
 ## Обзор проекта
 
-Self-hosted система управления AI агентами с интеграцией RAG, поддержкой множественных API ключей и динамическим созданием агентов на основе шаблонов.
+Self-hosted система управления AI агентами с интеграцией RAG, поддержкой множественных API ключей и динамическим созданием агентов на основе шаблонов. Развернута на Kubernetes для демонстрации масштабируемости и production-ready архитектуры.
 
 ## Ключевые возможности
 
@@ -13,27 +13,31 @@ Self-hosted система управления AI агентами с инте�
 - 🎯 **Оркестрация задач** - координация работы множественных агентов
 - 🔄 **Конкурентное выполнение** - параллельный запуск агентов для улучшения качества результатов
 - 📊 **Мониторинг и метрики** - отслеживание производительности и costs
+- ⚡ **Автомасштабирование** - HPA автоматически масштабирует agent pools
 
-## Deployment Options
-
-### 🐳 Local Development (Podman/Docker Compose)
-```bash
-podman-compose up -d
-# or
-docker-compose up -d
-```
+## Deployment
 
 ### ☸️ Kubernetes (Kind - Recommended)
+
+Kind (Kubernetes in Docker) - рекомендуемый способ развертывания для локальной разработки и демонстрации.
+
 ```bash
-./deploy-kind.sh
+# Быстрый старт
+./scripts/deploy-kind.sh
+
+# Или вручную
+kind create cluster --name ai-agents --config k8s/kind-config.yaml
+kubectl apply -k k8s/overlays/local-dev/
 ```
 
-### ☸️ Kubernetes (Minikube)
-```bash
-./deploy-minikube.sh
-```
+**Преимущества Kind:**
+- ✅ Полноценный Kubernetes кластер
+- ✅ Автомасштабирование (HPA)
+- ✅ Параллельная работа агентов (agent pools)
+- ✅ Production-ready конфигурация
+- ✅ Быстрое развертывание
 
-See [KIND_DEPLOYMENT.md](KIND_DEPLOYMENT.md) or [MINIKUBE_DEPLOYMENT.md](MINIKUBE_DEPLOYMENT.md) for details.
+См. [KIND_DEPLOYMENT.md](KIND_DEPLOYMENT.md) для деталей.
 
 ## Архитектура
 
@@ -47,21 +51,21 @@ See [KIND_DEPLOYMENT.md](KIND_DEPLOYMENT.md) or [MINIKUBE_DEPLOYMENT.md](MINIKUB
 │              Agent Orchestrator Service                     │
 │  • Динамическое создание агентов из шаблонов               │
 │  • Управление жизненным циклом агентов                      │
-│  • Координация задач                                        │
+│  • Координация задач и распределение нагрузки               │
 └─┬──────────────┬──────────────┬──────────────────┬─────────┘
   │              │              │                  │
   ↓              ↓              ↓                  ↓
-┌──────────┐ ┌──────────┐ ┌──────────┐ ┌─────────────────┐
-│ RAG      │ │ Human    │ │ Search   │ │ Custom Agents   │
-│ Service  │ │ Proxy    │ │ Agents   │ │ (Templates)     │
-└────┬─────┘ └────┬─────┘ └────┬─────┘ └────────┬────────┘
-     │            │            │                 │
-     └────────────┴────────────┴─────────────────┘
+┌──────────────────┐ ┌─────────────┐ ┌──────────────┐
+│ Research Agent   │ │ Evaluator   │ │ RAG Agent    │
+│ Pool (2-8 pods)  │ │ Pool (2-6)  │ │ Pool (1-3)   │
+└────┬─────────────┘ └──────┬──────┘ └──────┬───────┘
+     │                      │                │
+     └──────────────────────┴────────────────┘
                           │
                           ↓
               ┌───────────────────────┐
               │   Message Broker      │
-              │   (RabbitMQ)          │
+              │   (Redis Streams)     │
               └───────────────────────┘
                           │
                           ↓
@@ -75,106 +79,96 @@ See [KIND_DEPLOYMENT.md](KIND_DEPLOYMENT.md) or [MINIKUBE_DEPLOYMENT.md](MINIKUB
 
 ### Предварительные требования
 
-- **Для разработки (Podman)**: Podman 4.0+ и podman-compose
-- **Для production (Minikube)**: Minikube 1.30+, kubectl, 16GB RAM минимум
-- Python 3.11+
-- API ключи: OpenAI, Anthropic (опционально)
+- **Kind** 0.20+ (или Docker Desktop с Kubernetes)
+- **kubectl** 1.28+
+- **Podman** 4.0+ или **Docker** 24.0+
+- Python 3.11+ (для локальной разработки)
+- API ключи: OpenAI и/или Anthropic
 
-### Выбор окружения
+### Установка Kind
 
-#### 🔧 Podman (Рекомендуется для разработки)
+```bash
+# macOS (Homebrew)
+brew install kind
 
-Podman - это легковесная альтернатива Docker без daemon, идеальная для локальной разработки:
+# Linux
+curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.20.0/kind-linux-amd64
+chmod +x ./kind
+sudo mv ./kind /usr/local/bin/kind
+
+# Windows (Chocolatey)
+choco install kind
+```
+
+### Развертывание
 
 ```bash
 # 1. Клонируйте репозиторий
+git clone <repo-url>
 cd ai-agent-management-system
 
 # 2. Создайте .env файл с вашими API ключами
 cp .env.example .env
 # Отредактируйте .env и добавьте ваши ключи
 
-# 3. Запустите систему через podman-compose
-podman-compose up -d
+# 3. Запустите развертывание
+chmod +x scripts/deploy-kind.sh
+./scripts/deploy-kind.sh
 
-# 4. Проверьте статус
-podman-compose ps
+# 4. Дождитесь готовности всех pod'ов (2-3 минуты)
+kubectl get pods -n ai-agents -w
 
-# 5. Откройте Web UI
-open http://localhost:3000
+# 5. Получите URL для доступа
+kubectl get svc -n ai-agents
 ```
 
-**Преимущества Podman для разработки:**
-- Не требует root прав
-- Нет daemon процесса
-- Совместимость с Docker
-- Быстрый старт и остановка
-- Меньше потребление ресурсов
-
-#### ☸️ Minikube (Рекомендуется для production-like окружения)
-
-Minikube предоставляет полноценный Kubernetes кластер для тестирования production конфигурации:
+### Доступ к сервисам
 
 ```bash
-# 1. Запустите Minikube с достаточными ресурсами
-minikube start --cpus=4 --memory=8192 --disk-size=20g
+# API Gateway
+kubectl port-forward -n ai-agents svc/api-gateway 8000:8000
 
-# 2. Создайте .env файл
-cp .env.example .env
-# Отредактируйте .env и добавьте ваши ключи
+# Web UI
+kubectl port-forward -n ai-agents svc/web-ui 3000:3000
 
-# 3. Разверните систему
-./deploy-minikube.sh
-
-# 4. Получите URL для доступа
-minikube service api-gateway --url
-minikube service web-ui --url
-
-# 5. Откройте Web UI
-open $(minikube service web-ui --url)
+# Откройте в браузере
+open http://localhost:3000
 ```
-
-**Преимущества Minikube для production-like:**
-- Полноценный Kubernetes
-- Автомасштабирование (HPA)
-- Service discovery
-- Production-ready конфигурация
-- Тестирование deployment стратегий
-
-### API доступен на
-
-**Podman:**
-- **Web UI**: http://localhost:3000
-- **API Gateway**: http://localhost:8000
-- **API Docs**: http://localhost:8000/docs
-
-**Minikube:**
-- Используйте `minikube service <service-name> --url` для получения URL
-- Или настройте Ingress для постоянных URL
 
 ## Структура проекта
 
 ```
 ai-agent-management-system/
 ├── README.md                      # Этот файл
+├── CLAUDE.md                      # Инструкции для AI ассистента
+├── IMPLEMENTATION_PLAN.md         # План реализации параллельных агентов
 ├── TECHNICAL_SPEC.md              # Техническое задание
+├── RESOURCE_OPTIMIZATION.md       # Оптимизация ресурсов
+├── WHAT_WE_LOST.md               # Анализ архитектурных решений
+├── KIND_DEPLOYMENT.md            # Детальное руководство по Kind
 ├── docs/
-│   ├── ARCHITECTURE.md            # Детальная архитектура
-│   ├── API_REFERENCE.md           # API документация
-│   ├── DEPLOYMENT.md              # Инструкции по развертыванию
-│   └── AGENT_DEVELOPMENT.md       # Разработка новых агентов
+│   ├── ARCHITECTURE.md           # Детальная архитектура
+│   ├── API_DOCUMENTATION.md      # API документация
+│   └── DEPLOYMENT.md             # Инструкции по развертыванию
 ├── agents/
-│   ├── templates.yaml             # Шаблоны агентов
-│   └── README.md                  # Описание формата шаблонов
+│   ├── templates.yaml            # Шаблоны агентов
+│   └── README.md                 # Описание формата шаблонов
 ├── src/
-│   ├── orchestrator/              # Сервис оркестрации
-│   ├── agent_factory/             # Фабрика агентов
-│   ├── rag_service/               # RAG сервис
-│   ├── human_proxy/               # Human-proxy агент
-│   └── api_gateway/               # API Gateway
-├── docker-compose.yml             # Docker Compose конфигурация
-├── .env.example                   # Пример переменных окружения
-└── requirements.txt               # Python зависимости
+│   ├── orchestrator/             # Сервис оркестрации
+│   ├── agent_factory/            # Фабрика агентов
+│   ├── rag_service/              # RAG сервис
+│   ├── human_proxy/              # Human-proxy агент
+│   ├── api_gateway/              # API Gateway
+│   └── common/                   # Общие компоненты
+├── k8s/
+│   ├── databases/                # База данных манифесты
+│   ├── deployments/              # Service deployments
+│   ├── hpa/                      # Autoscaling rules
+│   └── overlays/                 # Environment overlays
+├── scripts/
+│   ├── deploy-kind.sh           # Скрипт развертывания Kind
+│   └── switch-to-minimal-resources.sh
+└── requirements.txt              # Python зависимости
 ```
 
 ## Предустановленные агенты
@@ -185,14 +179,13 @@ ai-agent-management-system/
 2. **Human Proxy** - интерфейс для взаимодействия с оператором
 3. **Agent Generator** - создает новых агентов из шаблонов
 
-### Агенты по требованию (создаются динамически)
+### Agent Pools (автомасштабируются)
 
 Определяются в `agents/templates.yaml`:
-- Research Agent - поиск информации
-- Code Agent - генерация и анализ кода
-- RAG Agent - работа с knowledge base
-- Evaluator Agent - оценка результатов
-- и другие...
+- **Research Agent Pool** - поиск информации в интернете (2-8 pods)
+- **Evaluator Agent Pool** - оценка и анализ результатов (2-6 pods)
+- **RAG Agent Pool** - работа с knowledge base (1-3 pods)
+- **Code Agent Pool** - генерация и анализ кода (1-3 pods)
 
 ## Создание нового агента
 
@@ -203,6 +196,7 @@ ai-agent-management-system/
   description: "Описание агента"
   system_prompt: "Ты специализированный агент для..."
   model: "claude-sonnet-4-20250514"
+  provider: "anthropic"
   tools:
     - web_search
     - file_operations
@@ -210,191 +204,177 @@ ai-agent-management-system/
   temperature: 0.7
 ```
 
-Агент будет автоматически создан при первом обращении.
-
-## Мониторинг
-
-Доступ к метрикам:
-- **Grafana**: http://localhost:3001 (admin/admin)
-- **Prometheus**: http://localhost:9090
+Агент будет автоматически доступен через Orchestrator.
 
 ## Компоненты системы
 
-### Core Services
+### Core Services (Kubernetes Deployments)
 
-| Компонент | Описание | Порт (Podman) | Технологии |
-|-----------|----------|---------------|------------|
-| **Orchestrator** | Центральный координатор агентов | 8003 | Python, FastAPI |
-| **API Gateway** | Единая точка входа для API | 8000 | FastAPI, Pydantic |
-| **Human Proxy** | WebSocket сервис для операторов | 8004 | FastAPI, WebSockets |
-| **RAG Service** | Retrieval-Augmented Generation | 8002 | FastAPI, Qdrant |
-| **Embedding Service** | Векторизация текста | 8005 | FastAPI, sentence-transformers |
-| **Web UI** | Пользовательский интерфейс | 3000 | HTML, JavaScript |
+| Компонент | Описание | Replicas | Технологии |
+|-----------|----------|----------|------------|
+| **Orchestrator** | Центральный координатор агентов | 1 | Python, FastAPI |
+| **API Gateway** | Единая точка входа для API | 2 | FastAPI, Pydantic |
+| **Human Proxy** | WebSocket сервис для операторов | 1 | FastAPI, WebSockets |
+| **RAG Service** | Retrieval-Augmented Generation | 1 | FastAPI, Qdrant |
+| **Embedding Service** | Векторизация текста | 1 | FastAPI, sentence-transformers |
+| **Web UI** | Пользовательский интерфейс | 1 | HTML, JavaScript |
 
-### Infrastructure
+### Infrastructure (StatefulSets)
 
-| Компонент | Описание | Порт (Podman) | Технологии |
-|-----------|----------|---------------|------------|
-| **PostgreSQL** | Основная база данных | 5432 | PostgreSQL 15 |
-| **Redis** | Кеш и временное хранилище | 6379 | Redis 7 |
-| **RabbitMQ** | Message broker | 5672, 15672 | RabbitMQ 3 |
-| **Qdrant** | Векторная база данных | 6333 | Qdrant |
-| **Prometheus** | Сбор метрик | 9090 | Prometheus |
-| **Grafana** | Визуализация метрик | 3001 | Grafana |
+| Компонент | Описание | Storage | Технологии |
+|-----------|----------|---------|------------|
+| **PostgreSQL** | Основная база данных | 2Gi PVC | PostgreSQL 15 |
+| **Redis** | Message broker + cache | 1Gi PVC | Redis 7 (Streams) |
+| **Qdrant** | Векторная база данных | 2Gi PVC | Qdrant (опционально) |
 
-### Agent Factory
+### Optimizations
 
-- **Template Loader**: Загрузка и валидация YAML шаблонов с hot-reload
-- **Agent Factory**: Создание экземпляров агентов из шаблонов
-- **Message Broker**: Асинхронная коммуникация через RabbitMQ
-- **State Manager**: Управление состоянием в Redis и PostgreSQL
+Система использует **легковесную конфигурацию** для локальной разработки:
+- ✅ Redis Streams вместо RabbitMQ (экономия ~256 MB)
+- ✅ Опциональный Qdrant (можно заменить на PostgreSQL pgvector)
+- ✅ Минимальные ресурсы для Kind (~1.5-2 GB RAM)
+
+См. [RESOURCE_OPTIMIZATION.md](RESOURCE_OPTIMIZATION.md) для деталей.
+
+## Автомасштабирование
+
+HPA (Horizontal Pod Autoscaler) автоматически масштабирует agent pools:
+
+```yaml
+# Пример: Research Agent Pool
+minReplicas: 2
+maxReplicas: 8
+targetCPU: 70%
+targetMemory: 80%
+```
+
+Проверить статус:
+```bash
+kubectl get hpa -n ai-agents
+```
+
+## Мониторинг
+
+### Просмотр логов
+
+```bash
+# Orchestrator
+kubectl logs -f deployment/orchestrator -n ai-agents
+
+# Все Research агенты
+kubectl logs -f -l agent-type=research -n ai-agents
+
+# Все Evaluator агенты
+kubectl logs -f -l agent-type=evaluator -n ai-agents
+```
+
+### Метрики
+
+```bash
+# Статус pod'ов
+kubectl get pods -n ai-agents
+
+# Использование ресурсов
+kubectl top pods -n ai-agents
+kubectl top nodes
+
+# HPA статус
+kubectl get hpa -n ai-agents
+```
 
 ## Troubleshooting
 
 ### Общие проблемы
 
-#### Podman: Сервисы не запускаются
+#### Pod'ы в состоянии Pending
+
+```bash
+# Проверьте статус
+kubectl get pods -n ai-agents
+kubectl describe pod <pod-name> -n ai-agents
+
+# Проверьте ресурсы узлов
+kubectl top nodes
+
+# Если не хватает ресурсов, уменьшите replicas
+kubectl scale deployment research-agent-pool --replicas=1 -n ai-agents
+```
+
+#### Agent pools в CrashLoopBackOff
 
 ```bash
 # Проверьте логи
-podman-compose logs <service-name>
+kubectl logs <pod-name> -n ai-agents
 
-# Пересоздайте контейнеры
-podman-compose down
-podman-compose up -d --force-recreate
+# Частые причины:
+# 1. Отсутствуют API ключи
+kubectl get secret orchestrator-secrets -n ai-agents -o yaml
 
-# Проверьте порты
-podman ps
-```
+# 2. Не готовы зависимости (Redis, PostgreSQL)
+kubectl get pods -n ai-agents | grep -E "redis|postgres"
 
-#### Minikube: Pod'ы в состоянии Pending
-
-```bash
-# Проверьте статус pod'ов
-kubectl get pods -n ai-agents
-
-# Проверьте события
-kubectl describe pod <pod-name> -n ai-agents
-
-# Проверьте ресурсы
-kubectl top nodes
-kubectl top pods -n ai-agents
-
-# Увеличьте ресурсы Minikube
-minikube stop
-minikube start --cpus=6 --memory=12288
+# 3. Неправильная конфигурация
+kubectl get configmap orchestrator-config -n ai-agents -o yaml
 ```
 
 #### Агенты не создаются
 
 ```bash
 # Проверьте шаблоны
-cat agents/templates.yaml
+kubectl exec deployment/orchestrator -n ai-agents -- cat /app/agents/templates.yaml
 
 # Проверьте логи orchestrator
-podman-compose logs orchestrator
-# или
-kubectl logs -n ai-agents deployment/orchestrator
+kubectl logs -f deployment/orchestrator -n ai-agents
 
-# Проверьте API ключи в .env
-cat .env | grep API_KEY
+# Проверьте API ключи
+kubectl get secret orchestrator-secrets -n ai-agents -o jsonpath='{.data}' | base64 -d
 ```
 
-#### RAG Service не индексирует документы
+#### Низкая производительность
 
 ```bash
-# Проверьте Qdrant
-curl http://localhost:6333/collections
+# Проверьте ресурсы
+kubectl top pods -n ai-agents
 
-# Проверьте Embedding Service
-curl http://localhost:8005/health
+# Увеличьте количество агентов (HPA это делает автоматически)
+kubectl scale deployment research-agent-pool --replicas=5 -n ai-agents
 
-# Проверьте логи
-podman-compose logs rag-service
-podman-compose logs embedding-service
+# Проверьте метрики HPA
+kubectl describe hpa research-agent-pool-hpa -n ai-agents
 ```
 
-#### WebSocket не подключается
+### Полная перезагрузка
 
 ```bash
-# Проверьте Human Proxy
-curl http://localhost:8004/health
+# Удалить кластер
+kind delete cluster --name ai-agents
 
-# Проверьте CORS настройки в .env
-echo $CORS_ORIGINS
-
-# Проверьте логи
-podman-compose logs human-proxy
-```
-
-### Производительность
-
-#### Медленная работа RAG
-
-```bash
-# Проверьте размер коллекции
-curl http://localhost:6333/collections/<collection-name>
-
-# Увеличьте ресурсы для Qdrant в docker-compose.yml
-# Или используйте GPU для Embedding Service
-```
-
-#### Высокое потребление памяти
-
-```bash
-# Проверьте использование ресурсов
-podman stats
-
-# Ограничьте concurrent agents в .env
-MAX_CONCURRENT_AGENTS=5
-
-# Настройте Redis eviction policy
-```
-
-### Безопасность
-
-#### Проверка CORS конфигурации
-
-```bash
-# Убедитесь что CORS настроен правильно
-grep CORS_ORIGINS .env
-
-# Для production используйте конкретные домены
-CORS_ORIGINS=https://yourdomain.com,https://app.yourdomain.com
-```
-
-#### Проверка паролей
-
-```bash
-# Убедитесь что пароли не используют значения по умолчанию
-grep PASSWORD .env
-
-# Сгенерируйте сильные пароли
-openssl rand -base64 32
+# Пересоздать
+./scripts/deploy-kind.sh
 ```
 
 ## Документация
 
-Подробная документация доступна в директории `docs/`:
+Подробная документация доступна:
 
-- [Быстрый старт](./QUICKSTART.md) - Запуск за 5 минут
+- [План реализации](./IMPLEMENTATION_PLAN.md) - Roadmap для параллельных агентов
 - [Техническое задание](./TECHNICAL_SPEC.md)
 - [Архитектура системы](./docs/ARCHITECTURE.md)
-- [Руководство по развертыванию](./docs/DEPLOYMENT.md)
+- [Kind развертывание](./KIND_DEPLOYMENT.md)
+- [Оптимизация ресурсов](./RESOURCE_OPTIMIZATION.md)
+- [Что потеряли убрав RabbitMQ/Qdrant](./WHAT_WE_LOST.md)
 - [Разработка агентов](./agents/README.md)
-- [Prometheus метрики](./docs/PROMETHEUS_METRICS.md)
-- [API Gateway валидация](./docs/API_GATEWAY_VALIDATION.md)
-- [Human Proxy улучшения](./docs/HUMAN_PROXY_IMPROVEMENTS.md)
 
 ## Безопасность
 
 ⚠️ **Важно для production:**
 
-- Измените все пароли по умолчанию
-- Используйте secrets management (HashiCorp Vault)
-- Настройте SSL/TLS
-- Ограничьте сетевой доступ
-- Регулярно обновляйте зависимости
+- Измените все пароли по умолчанию в secrets
+- Используйте namespace isolation
+- Настройте Network Policies
+- Ограничьте RBAC права
+- Используйте Pod Security Standards
+- Регулярно обновляйте образы
 
 ## Лицензия
 

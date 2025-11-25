@@ -21,8 +21,8 @@ spec:
     spec:
       containers:
       - name: agent
-        image: agent-runtime:latest
-        imagePullPolicy: Never  # Для Minikube - используем локальный образ
+        image: localhost/agent-runtime:latest
+        imagePullPolicy: Never  # Для Kind - используем локальный образ
         env:
         - name: AGENT_TEMPLATE
           value: "research_agent"
@@ -51,7 +51,7 @@ spec:
         - name: POSTGRES_DB
           value: "agent_system"
         ports:
-        - containerPort: 8080
+        - containerPort: 8000
           name: http
         resources:
           requests:
@@ -63,13 +63,13 @@ spec:
         livenessProbe:
           httpGet:
             path: /health
-            port: 8080
+            port: 8000
           initialDelaySeconds: 10
           periodSeconds: 30
         readinessProbe:
           httpGet:
-            path: /ready
-            port: 8080
+            path: /health
+            port: 8000
           initialDelaySeconds: 5
           periodSeconds: 10
 ---
@@ -96,7 +96,7 @@ spec:
     spec:
       containers:
       - name: agent
-        image: agent-runtime:latest
+        image: localhost/agent-runtime:latest
         imagePullPolicy: Never
         env:
         - name: AGENT_TEMPLATE
@@ -120,7 +120,7 @@ spec:
         - name: POSTGRES_DB
           value: "agent_system"
         ports:
-        - containerPort: 8080
+        - containerPort: 8000
         resources:
           requests:
             cpu: 500m
@@ -131,13 +131,13 @@ spec:
         livenessProbe:
           httpGet:
             path: /health
-            port: 8080
+            port: 8000
           initialDelaySeconds: 10
           periodSeconds: 30
         readinessProbe:
           httpGet:
-            path: /ready
-            port: 8080
+            path: /health
+            port: 8000
           initialDelaySeconds: 5
           periodSeconds: 10
 ---
@@ -164,7 +164,7 @@ spec:
     spec:
       containers:
       - name: agent
-        image: agent-runtime:latest
+        image: localhost/agent-runtime:latest
         imagePullPolicy: Never
         env:
         - name: AGENT_TEMPLATE
@@ -190,7 +190,7 @@ spec:
         - name: POSTGRES_DB
           value: "agent_system"
         ports:
-        - containerPort: 8080
+        - containerPort: 8000
         resources:
           requests:
             cpu: 500m
@@ -201,13 +201,13 @@ spec:
         livenessProbe:
           httpGet:
             path: /health
-            port: 8080
+            port: 8000
           initialDelaySeconds: 10
           periodSeconds: 30
         readinessProbe:
           httpGet:
-            path: /ready
-            port: 8080
+            path: /health
+            port: 8000
           initialDelaySeconds: 5
           periodSeconds: 10
 ---
@@ -234,7 +234,7 @@ spec:
     spec:
       containers:
       - name: agent
-        image: agent-runtime:latest
+        image: localhost/agent-runtime:latest
         imagePullPolicy: Never
         env:
         - name: AGENT_TEMPLATE
@@ -258,7 +258,7 @@ spec:
         - name: POSTGRES_DB
           value: "agent_system"
         ports:
-        - containerPort: 8080
+        - containerPort: 8000
         resources:
           requests:
             cpu: 250m
@@ -269,12 +269,12 @@ spec:
         livenessProbe:
           httpGet:
             path: /health
-            port: 8080
+            port: 8000
           initialDelaySeconds: 10
           periodSeconds: 30
         readinessProbe:
           httpGet:
-            path: /ready
-            port: 8080
+            path: /health
+            port: 8000
           initialDelaySeconds: 5
           periodSeconds: 10

@@ -118,29 +118,47 @@ class TemplateLoader:
         "validate_yaml"
     }
     
-    def __init__(self, known_tools: Optional[Set[str]] = None):
+    def __init__(
+        self,
+        known_tools: Optional[Set[str]] = None,
+        template_path: Optional[str] = None
+    ):
         """
         Initialize the Template Loader.
-        
+
         Args:
             known_tools: Optional set of known tool names. If not provided, uses default set.
+            template_path: Optional default path to template file for backward compatibility.
         """
         self.known_tools = known_tools or self.KNOWN_TOOLS.copy()
         self._templates_cache: Dict[str, AgentTemplate] = {}
         self._observer: Optional[Observer] = None
         self._watched_file: Optional[str] = None
         self._reload_callback: Optional[Callable] = None
+        self._default_template_path: Optional[str] = template_path  # Store default path
     
-    def load_templates(self, file_path: str) -> TemplateLoadResult:
+    def load_templates(self, file_path: Optional[str] = None) -> TemplateLoadResult:
         """
         Load agent templates from a YAML file.
-        
+
         Args:
-            file_path: Path to the YAML file containing agent templates
-            
+            file_path: Path to the YAML file containing agent templates.
+                      If not provided, uses the default path set during initialization.
+
         Returns:
             TemplateLoadResult containing loaded templates, errors, and warnings
+
+        Raises:
+            ValueError: If no file_path is provided and no default path is set
         """
+        # Use default path if no path provided (backward compatibility)
+        if file_path is None:
+            if self._default_template_path is None:
+                raise ValueError(
+                    "No file_path provided and no default template_path set during initialization"
+                )
+            file_path = self._default_template_path
+
         result = TemplateLoadResult()
         
         try:
@@ -314,18 +332,21 @@ class TemplateLoader:
             # Clear cache before reloading to avoid accumulation
             self.clear_cache()
             result = self.load_templates(str(path))
-            
+
             if result.errors:
                 logger.error(f"Errors during reload: {result.errors}")
             if result.warnings:
                 logger.warning(f"Warnings during reload: {result.warnings}")
-            
+
             logger.info(f"Reload complete: {len(result.templates)} templates loaded")
-            
-            # Call user callback if provided
+
+            # ALWAYS call user callback after reload (if provided)
+            # This ensures callbacks fire after every change
             if callback:
                 try:
+                    logger.debug(f"Calling user callback after reload")
                     callback()
+                    logger.debug(f"User callback completed successfully")
                 except Exception as e:
                     logger.error(f"Error in user callback: {e}", exc_info=True)
         

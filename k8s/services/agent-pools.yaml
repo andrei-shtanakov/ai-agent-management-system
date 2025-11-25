@@ -1,0 +1,83 @@
+---
+# Research Agent Pool Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: research-agent-pool
+  namespace: ai-agents
+  labels:
+    component: agent
+    agent-type: research
+spec:
+  type: ClusterIP
+  selector:
+    component: agent
+    agent-type: research
+  ports:
+  - name: http
+    port: 8000
+    targetPort: 8000
+    protocol: TCP
+
+---
+# Code Agent Pool Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: code-agent-pool
+  namespace: ai-agents
+  labels:
+    component: agent
+    agent-type: code
+spec:
+  type: ClusterIP
+  selector:
+    component: agent
+    agent-type: code
+  ports:
+  - name: http
+    port: 8000
+    targetPort: 8000
+    protocol: TCP
+
+---
+# RAG Agent Pool Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: rag-agent-pool
+  namespace: ai-agents
+  labels:
+    component: agent
+    agent-type: rag
+spec:
+  type: ClusterIP
+  selector:
+    component: agent
+    agent-type: rag
+  ports:
+  - name: http
+    port: 8000
+    targetPort: 8000
+    protocol: TCP
+
+---
+# Evaluator Agent Pool Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: evaluator-agent-pool
+  namespace: ai-agents
+  labels:
+    component: agent
+    agent-type: evaluator
+spec:
+  type: ClusterIP
+  selector:
+    component: agent
+    agent-type: evaluator
+  ports:
+  - name: http
+    port: 8000
+    targetPort: 8000
+    protocol: TCP

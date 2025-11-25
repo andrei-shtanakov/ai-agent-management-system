@@ -87,6 +87,10 @@ spec:
         - containerPort: 8000
           name: http
         env:
+        - name: PORT
+          value: "8000"
+        - name: HOST
+          value: "0.0.0.0"
         - name: QDRANT_HOST
           value: "qdrant"
         - name: QDRANT_PORT

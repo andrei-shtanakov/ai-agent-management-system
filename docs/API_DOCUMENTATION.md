@@ -680,5 +680,5 @@ For API questions or issues:
 
 1. Check the interactive documentation at `/docs`
 2. Review examples in `/examples` directory
-3. Check logs: `podman-compose logs <service-name>`
+3. Check logs: `kubectl (Kubernetes) logs <service-name>`
 4. Create an issue with API request/response details

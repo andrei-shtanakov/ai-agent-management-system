@@ -15,6 +15,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 import httpx
+from anthropic import AsyncAnthropic
+from openai import AsyncOpenAI
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
@@ -67,7 +69,11 @@ class AgentRuntime:
         self.template_loader: Optional[TemplateLoader] = None
         self.start_time = datetime.utcnow()
         self.tasks_executed = 0
-        
+
+        # Initialize API clients
+        self.anthropic_client: Optional[AsyncAnthropic] = None
+        self.openai_client: Optional[AsyncOpenAI] = None
+
         logger.info(f"Initializing Agent Runtime for template: {template_name}")
     
     async def initialize(self):
@@ -76,13 +82,13 @@ class AgentRuntime:
             # Load templates from YAML
             templates_path = os.getenv("TEMPLATES_PATH", "/app/agents/templates.yaml")
             logger.info(f"Loading templates from: {templates_path}")
-            
-            self.template_loader = TemplateLoader(templates_path)
-            templates = self.template_loader.load_templates()
-            
+
+            self.template_loader = TemplateLoader(template_path=templates_path)
+            result = self.template_loader.load_templates()
+
             # Find the specified template
             self.template = next(
-                (t for t in templates if t.name == self.template_name),
+                (t for t in result.templates if t.name == self.template_name),
                 None
             )
             
@@ -94,7 +100,24 @@ class AgentRuntime:
             
             logger.info(f"Successfully loaded template: {self.template_name}")
             logger.info(f"Template details: provider={self.template.provider}, model={self.template.model}")
-            
+
+            # Initialize API clients based on template provider
+            if self.template.provider == "anthropic":
+                api_key = os.getenv("ANTHROPIC_API_KEY")
+                if not api_key:
+                    logger.warning("ANTHROPIC_API_KEY not set")
+                else:
+                    self.anthropic_client = AsyncAnthropic(api_key=api_key)
+                    logger.info("Anthropic client initialized")
+
+            elif self.template.provider == "openai":
+                api_key = os.getenv("OPENAI_API_KEY")
+                if not api_key:
+                    logger.warning("OPENAI_API_KEY not set")
+                else:
+                    self.openai_client = AsyncOpenAI(api_key=api_key)
+                    logger.info("OpenAI client initialized")
+
         except Exception as e:
             logger.error(f"Failed to initialize Agent Runtime: {e}")
             raise
@@ -102,41 +125,43 @@ class AgentRuntime:
     async def execute_task(self, task_request: TaskRequest) -> TaskResponse:
         """
         Execute a task using the loaded agent template
-        
+
         Args:
             task_request: Task request with input data
-            
+
         Returns:
             TaskResponse with execution results
         """
         started_at = datetime.utcnow()
         logger.info(f"Executing task {task_request.task_id}")
-        
+
         try:
-            # Simulate task execution
-            # In a real implementation, this would:
-            # 1. Create an agent instance from the template
-            # 2. Execute the task with the agent
-            # 3. Return the results
-            
-            # For now, we'll return a mock response
-            # TODO: Implement actual agent execution
-            
+            # Extract query from input_data
+            query = task_request.input_data.get("query") or task_request.input_data.get("question") or str(task_request.input_data)
+
+            # Call LLM API based on provider
+            if self.template.provider == "anthropic":
+                result = await self._call_anthropic(query)
+            elif self.template.provider == "openai":
+                result = await self._call_openai(query)
+            else:
+                raise ValueError(f"Unsupported provider: {self.template.provider}")
+
             output_data = {
-                "result": f"Task executed by {self.template_name}",
+                "result": result,
                 "template": self.template.name,
                 "model": self.template.model,
                 "provider": self.template.provider,
                 "input_received": task_request.input_data
             }
-            
+
             completed_at = datetime.utcnow()
             duration = (completed_at - started_at).total_seconds()
-            
+
             self.tasks_executed += 1
-            
+
             logger.info(f"Task {task_request.task_id} completed in {duration:.2f}s")
-            
+
             return TaskResponse(
                 task_id=task_request.task_id,
                 status="completed",
@@ -160,7 +185,47 @@ class AgentRuntime:
                 completed_at=completed_at.isoformat(),
                 duration_seconds=duration
             )
-    
+
+    async def _call_anthropic(self, query: str) -> str:
+        """Call Anthropic Claude API"""
+        if not self.anthropic_client:
+            return "Error: Anthropic client not initialized (API key missing)"
+
+        try:
+            response = await self.anthropic_client.messages.create(
+                model=self.template.model,
+                max_tokens=self.template.max_tokens if hasattr(self.template, 'max_tokens') else 4000,
+                temperature=self.template.temperature if hasattr(self.template, 'temperature') else 0.7,
+                system=self.template.system_prompt if hasattr(self.template, 'system_prompt') else "You are a helpful AI assistant.",
+                messages=[
+                    {"role": "user", "content": query}
+                ]
+            )
+            return response.content[0].text
+        except Exception as e:
+            logger.error(f"Error calling Anthropic API: {e}")
+            raise
+
+    async def _call_openai(self, query: str) -> str:
+        """Call OpenAI API"""
+        if not self.openai_client:
+            return "Error: OpenAI client not initialized (API key missing)"
+
+        try:
+            response = await self.openai_client.chat.completions.create(
+                model=self.template.model,
+                max_tokens=self.template.max_tokens if hasattr(self.template, 'max_tokens') else 4000,
+                temperature=self.template.temperature if hasattr(self.template, 'temperature') else 0.7,
+                messages=[
+                    {"role": "system", "content": self.template.system_prompt if hasattr(self.template, 'system_prompt') else "You are a helpful AI assistant."},
+                    {"role": "user", "content": query}
+                ]
+            )
+            return response.choices[0].message.content
+        except Exception as e:
+            logger.error(f"Error calling OpenAI API: {e}")
+            raise
+
     def get_health(self) -> HealthResponse:
         """Get health status of the runtime"""
         uptime = (datetime.utcnow() - self.start_time).total_seconds()

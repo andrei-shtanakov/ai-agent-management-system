@@ -9,7 +9,7 @@
 ```bash
 # Docker и Docker Compose
 docker --version  # >= 20.10
-docker-compose --version  # >= 2.0
+kubectl (Kubernetes) --version  # >= 2.0
 
 # Git (опционально)
 git --version
@@ -43,16 +43,16 @@ GRAFANA_PASSWORD=your_secure_password
 
 ```bash
 # Базовый запуск (без Grafana)
-docker-compose up -d
+kubectl (Kubernetes) up -d
 
 # Или с мониторингом (включая Grafana)
-docker-compose --profile monitoring up -d
+kubectl (Kubernetes) --profile monitoring up -d
 
 # Проверка статуса
-docker-compose ps
+kubectl (Kubernetes) ps
 
 # Просмотр логов
-docker-compose logs -f
+kubectl (Kubernetes) logs -f
 ```
 
 ### Шаг 4: Проверка работоспособности
@@ -96,7 +96,7 @@ open http://localhost:8000/docs
 Для production рекомендуется настроить:
 
 ```bash
-# В docker-compose.yml или через environment variables
+# В kubectl (Kubernetes).yml или через environment variables
 POSTGRES_MAX_CONNECTIONS=200
 POSTGRES_SHARED_BUFFERS=256MB
 POSTGRES_EFFECTIVE_CACHE_SIZE=1GB
@@ -183,7 +183,7 @@ docker exec -i agent-postgres psql -U agent_user agent_system < backup.sql
 #### Horizontal scaling компонентов:
 
 ```yaml
-# В docker-compose.yml
+# В kubectl (Kubernetes).yml
 api-gateway:
   deploy:
     replicas: 3
@@ -214,14 +214,14 @@ postgres:
 ./scripts/backup.sh
 
 # 2. Pull новые образы
-docker-compose pull
+kubectl (Kubernetes) pull
 
 # 3. Recreate containers
-docker-compose up -d --force-recreate
+kubectl (Kubernetes) up -d --force-recreate
 
 # 4. Проверка
-docker-compose ps
-docker-compose logs -f
+kubectl (Kubernetes) ps
+kubectl (Kubernetes) logs -f
 ```
 
 ### Очистка старых данных
@@ -239,16 +239,16 @@ DELETE FROM metrics WHERE recorded_at < NOW() - INTERVAL '7 days';
 
 ```bash
 # Все сервисы
-docker-compose logs -f
+kubectl (Kubernetes) logs -f
 
 # Конкретный сервис
-docker-compose logs -f orchestrator
+kubectl (Kubernetes) logs -f orchestrator
 
 # С фильтрацией
-docker-compose logs -f | grep ERROR
+kubectl (Kubernetes) logs -f | grep ERROR
 
 # Экспорт логов
-docker-compose logs --no-color > logs.txt
+kubectl (Kubernetes) logs --no-color > logs.txt
 ```
 
 ## Troubleshooting
@@ -257,7 +257,7 @@ docker-compose logs --no-color > logs.txt
 
 ```bash
 # Проверьте логи
-docker-compose logs
+kubectl (Kubernetes) logs
 
 # Проверьте ресурсы
 docker stats
@@ -276,7 +276,7 @@ docker exec agent-postgres pg_isready
 cat .env | grep POSTGRES_PASSWORD
 
 # Пересоздайте контейнер
-docker-compose up -d --force-recreate postgres
+kubectl (Kubernetes) up -d --force-recreate postgres
 ```
 
 ### Проблема: RabbitMQ connection refused
@@ -289,7 +289,7 @@ docker exec agent-rabbitmq rabbitmq-diagnostics ping
 docker exec agent-rabbitmq rabbitmqctl list_users
 
 # Посмотрите логи
-docker-compose logs rabbitmq
+kubectl (Kubernetes) logs rabbitmq
 ```
 
 ### Проблема: Out of memory
@@ -313,7 +313,7 @@ sudo swapon --show
 open http://localhost:9090
 
 # Проверьте логи для bottlenecks
-docker-compose logs | grep "slow"
+kubectl (Kubernetes) logs | grep "slow"
 
 # Проверьте database queries
 docker exec -it agent-postgres psql -U agent_user agent_system
@@ -329,7 +329,7 @@ SELECT * FROM pg_stat_activity WHERE state = 'active';
 helm install agent-system ./kubernetes/helm-chart
 
 # 2. Или используйте kompose для конвертации
-kompose convert -f docker-compose.yml
+kompose convert -f kubectl (Kubernetes).yml
 
 # 3. Apply manifests
 kubectl apply -f kubernetes/
@@ -365,7 +365,7 @@ kubectl apply -f kubernetes/
 
 ```bash
 # Перезапуск одного сервиса
-docker-compose restart orchestrator
+kubectl (Kubernetes) restart orchestrator
 
 # Просмотр использования ресурсов
 docker stats
@@ -378,7 +378,7 @@ docker save -o images.tar $(docker images -q)
 docker load -i images.tar
 
 # Проверка health всех сервисов
-docker-compose ps
+kubectl (Kubernetes) ps
 
 # Exec в контейнер
 docker exec -it agent-orchestrator bash

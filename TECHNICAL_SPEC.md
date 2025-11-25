@@ -666,7 +666,7 @@ API_GATEWAY_PORT=8000
 
 ### 8.1 Обязательные функции
 
-1. ✅ Система запускается через `docker-compose up`
+1. ✅ Система запускается через `kubectl apply -k k8s/overlays/local-dev`
 2. ✅ Загружаются шаблоны из `agents/templates.yaml`
 3. ✅ Можно создать задачу через Web UI
 4. ✅ Human Proxy агент доступен для взаимодействия

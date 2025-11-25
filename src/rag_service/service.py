@@ -482,8 +482,10 @@ async def delete_collection(collection_name: str):
 
 def main():
     """Run the service"""
-    port = int(os.getenv("RAG_SERVICE_PORT", "8002"))
-    host = os.getenv("RAG_SERVICE_HOST", "0.0.0.0")
+    # Use PORT instead of RAG_SERVICE_PORT to avoid collision with Kubernetes auto-generated env vars
+    # (Kubernetes creates RAG_SERVICE_PORT=tcp://... for the rag-service Service)
+    port = int(os.getenv("PORT", os.getenv("RAG_SERVICE_PORT", "8002")))
+    host = os.getenv("HOST", os.getenv("RAG_SERVICE_HOST", "0.0.0.0"))
     
     logger.info(f"Starting RAG Service on {host}:{port}")
     

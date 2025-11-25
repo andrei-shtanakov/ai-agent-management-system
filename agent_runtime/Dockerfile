@@ -26,7 +26,11 @@ RUN pip install --no-cache-dir --upgrade pip && \
     anthropic==0.7.7 \
     openai==1.3.7 \
     python-dotenv==1.0.0 \
-    prometheus-client==0.19.0
+    prometheus-client==0.19.0 \
+    aio-pika==9.3.1 \
+    asyncpg==0.29.0 \
+    redis==5.0.1 \
+    tenacity==8.2.3
 
 # Stage 2: Runtime
 FROM python:3.11-slim
@@ -53,9 +57,12 @@ COPY src/agent_factory/__init__.py /app/src/agent_factory/
 COPY src/agent_factory/template_loader.py /app/src/agent_factory/
 COPY src/agent_factory/factory.py /app/src/agent_factory/
 
-# Copy common modules
+# Copy common modules (all files needed)
 COPY src/common/__init__.py /app/src/common/
 COPY src/common/logging_config.py /app/src/common/
+COPY src/common/message_broker.py /app/src/common/
+COPY src/common/redis_message_broker.py /app/src/common/
+COPY src/common/state_manager.py /app/src/common/
 
 # Copy agent templates
 COPY agents/templates.yaml /app/agents/
